@@ -1,0 +1,23 @@
+# Build output
+build*/
+out/
+*.obj
+*.pdb
+*.ilk
+.vs/
+
+# Never commit game data or disc images
+*.bin
+*.cue
+*.iso
+*.img
+*.chd
+*.7z
+*.zip
+extracted/
+
+# Runtime files
+saves/
+thunderman.ini
+*.ppm
+__pycache__/

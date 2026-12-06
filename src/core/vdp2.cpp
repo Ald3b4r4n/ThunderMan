@@ -1,0 +1,437 @@
+// ThunderMan - VDP2 scanline renderer
+//
+// Implemented: NBG0-3 cell and bitmap modes (all colour depths), 1/2-word pattern
+// names, 1x1 / 2x2 characters, plane/map layout, NBG0/1 fractional scroll and zoom,
+// horizontal line scroll, sprite layer (types 0-7 and 8-bit FB), priorities,
+// ratio/additive colour calculation, colour offset A/B, back screen.
+// Not yet: rotation backgrounds, windows, vertical cell scroll, line colour screen,
+// shadow, mosaic.
+#include "core/vdp2.h"
+#include "core/saturn.h"
+#include <algorithm>
+
+namespace thunder {
+
+Vdp2::Vdp2(Saturn& s) : s_(s), vram_(0x80000), cram_(0x1000), frame(size_t(kMaxW) * kMaxH) {}
+
+void Vdp2::reset() {
+    std::fill(vram_.begin(), vram_.end(), 0);
+    std::fill(cram_.begin(), cram_.end(), 0);
+    std::memset(regs_, 0, sizeof(regs_));
+}
+
+u16 Vdp2::reg_read(u32 off) {
+    off &= 0x1FE;
+    switch (off) {
+    case 0x04: {  // TVSTAT
+        u16 v = 0;
+        if (vblank) v |= 0x0008;
+        if (hblank) v |= 0x0004;
+        if (odd) v |= 0x0002;
+        return v;
+    }
+    case 0x08: return 0;                      // HCNT
+    case 0x0A: return u16(line & 0x3FF);      // VCNT
+    case 0x0C: return 0;
+    }
+    return reg(off);
+}
+
+void Vdp2::reg_write(u32 off, u16 v) {
+    off &= 0x1FE;
+    u32 i = off >> 1;
+    if (i < 0x90) regs_[i] = v;
+}
+
+int Vdp2::width() const {
+    static const int w[8] = {320, 352, 640, 704, 320, 352, 640, 704};
+    return w[reg(0x00) & 7];
+}
+
+int Vdp2::height() const {
+    static const int h[4] = {224, 240, 256, 256};
+    return h[(reg(0x00) >> 4) & 3];
+}
+
+void Vdp2::begin_frame() {
+    frame_w = width();
+    frame_h = height();
+}
+
+u32 Vdp2::cram_color(u32 index) const {
+    switch ((reg(0x0E) >> 12) & 3) {
+    case 2: case 3: {
+        const u8* p = &cram_[(index & 0x3FF) * 4];
+        return u32(p[3]) | (u32(p[2]) << 8) | (u32(p[1]) << 16);  // stored as 0BGR (bytes 00 BB GG RR)
+    }
+    case 1: index &= 0x7FF; break;
+    default: index &= 0x3FF; break;
+    }
+    u16 c = load_be16(&cram_[index * 2]);
+    u32 r = (c & 0x1F) << 3, g = ((c >> 5) & 0x1F) << 3, b = ((c >> 10) & 0x1F) << 3;
+    return r | (g << 8) | (b << 16);
+}
+
+static inline u32 rgb555(u16 c) {
+    u32 r = (c & 0x1F) << 3, g = ((c >> 5) & 0x1F) << 3, b = ((c >> 10) & 0x1F) << 3;
+    return r | (g << 8) | (b << 16);
+}
+
+// ---------------------------------------------------------------------------------
+void Vdp2::draw_nbg(int n, int y, Pixel* out) {
+    const int W = frame_w;
+    const u16 bgon = reg(0x20);
+    for (int x = 0; x < W; x++) out[x].prio = 0;
+    if (!(bgon & (1 << n))) return;
+
+    int prio;
+    switch (n) {
+    case 0: prio = reg(0xF8) & 7; break;
+    case 1: prio = (reg(0xF8) >> 8) & 7; break;
+    case 2: prio = reg(0xFA) & 7; break;
+    default: prio = (reg(0xFA) >> 8) & 7; break;
+    }
+    if (prio == 0) return;
+
+    // Character control
+    bool chsz, bmen = false;
+    int bmsz = 0, chcn;
+    const u16 chctla = reg(0x28), chctlb = reg(0x2A);
+    switch (n) {
+    case 0: chsz = chctla & 1; bmen = chctla & 2; bmsz = (chctla >> 2) & 3; chcn = (chctla >> 4) & 7; break;
+    case 1: chsz = (chctla >> 8) & 1; bmen = (chctla >> 9) & 1; bmsz = (chctla >> 10) & 3; chcn = (chctla >> 12) & 3; break;
+    case 2: chsz = chctlb & 1; chcn = (chctlb >> 1) & 1; break;
+    default: chsz = (chctlb >> 4) & 1; chcn = (chctlb >> 5) & 1; break;
+    }
+    const bool tp_off = (bgon >> (8 + n)) & 1;
+    const u32 cram_off = u32((reg(0xE4) >> (n * 4)) & 7) << 8;
+    const bool cc_en = (reg(0xEC) >> n) & 1;
+    const u8 ratio = u8((n < 2 ? (reg(0x108) >> (n * 8)) : (reg(0x10A) >> ((n - 2) * 8))) & 0x1F);
+    const int mapofs = (reg(0x3C) >> (n * 4)) & 7;
+
+    // Scroll / zoom (16.16 fixed point)
+    s64 sx, sy, zx = 0x10000, zy = 0x10000;
+    if (n < 2) {
+        const u32 b = n == 0 ? 0x70 : 0x80;
+        sx = (s64(reg(b + 0) & 0x7FF) << 16) | (reg(b + 2) & 0xFF00);
+        sy = (s64(reg(b + 4) & 0x7FF) << 16) | (reg(b + 6) & 0xFF00);
+        zx = (s64(reg(b + 8) & 7) << 16) | (reg(b + 0xA) & 0xFF00);
+        zy = (s64(reg(b + 0xC) & 7) << 16) | (reg(b + 0xE) & 0xFF00);
+        if (zx == 0) zx = 0x10000;
+        if (zy == 0) zy = 0x10000;
+    } else {
+        sx = s64(reg(n == 2 ? 0x90 : 0x94) & 0x7FF) << 16;
+        sy = s64(reg(n == 2 ? 0x92 : 0x96) & 0x7FF) << 16;
+    }
+
+    // Line scroll (NBG0/NBG1)
+    if (n < 2) {
+        const u16 scr = u16(reg(0x9A) >> (n * 8));
+        if (scr & 0x0E) {
+            const u32 base = ((u32(reg(n == 0 ? 0xA0 : 0xA4) & 7) << 16) | reg(n == 0 ? 0xA2 : 0xA6)) << 1;
+            const int interval = (scr >> 4) & 3;
+            const int per = ((scr >> 1) & 1) + ((scr >> 2) & 1) + ((scr >> 3) & 1);
+            u32 a = base + u32((y >> interval) * per * 4);
+            if (scr & 0x02) { u32 v = load_be32(&vram_[a & 0x7FFFC]); sx += s64(s32(v << 5) >> 5) & ~0xFFLL; a += 4; }
+            if (scr & 0x04) { u32 v = load_be32(&vram_[a & 0x7FFFC]); sy = (s64(s32(v << 5) >> 5) & ~0xFFLL) - s64(y) * zy; a += 4; }
+            if (scr & 0x08) { u32 v = load_be32(&vram_[a & 0x7FFFC]); zx = (v >> 8) & 0x7FF00; if (!zx) zx = 0x10000; }
+        }
+        if ((scr & 0x01) && !warned_vcs_) { warned_vcs_ = true; TM_LOG(Vdp2, "vertical cell scroll used (not emulated)"); }
+    }
+
+    const s64 fy = sy + s64(y) * zy;
+    const int py_full = int(fy >> 16);
+
+    if (bmen) {
+        const int bw = (bmsz & 2) ? 1024 : 512, bh = (bmsz & 1) ? 512 : 256;
+        const u32 base = u32(mapofs) * 0x20000;
+        const u16 bmpna = reg(0x2C);
+        const u32 pal = u32((n == 0 ? bmpna : bmpna >> 8) & 7) << 8;
+        const int by = py_full & (bh - 1);
+        s64 fx = sx;
+        for (int x = 0; x < W; x++, fx += zx) {
+            const int bx = int(fx >> 16) & (bw - 1);
+            u32 rgb;
+            bool opaque;
+            switch (chcn) {
+            case 0: {
+                u8 b = vram_[(base + u32(by * bw + bx) / 2) & 0x7FFFF];
+                u8 p = (bx & 1) ? (b & 0xF) : (b >> 4);
+                opaque = p || tp_off;
+                rgb = cram_color(cram_off + (pal >> 4) * 16 + p);
+                break;
+            }
+            case 1: {
+                u8 p = vram_[(base + u32(by * bw + bx)) & 0x7FFFF];
+                opaque = p || tp_off;
+                rgb = cram_color(cram_off + pal + p);
+                break;
+            }
+            case 2: {
+                u16 p = load_be16(&vram_[(base + u32(by * bw + bx) * 2) & 0x7FFFE]) & 0x7FF;
+                opaque = p || tp_off;
+                rgb = cram_color(cram_off + p);
+                break;
+            }
+            case 3: {
+                u16 p = load_be16(&vram_[(base + u32(by * bw + bx) * 2) & 0x7FFFE]);
+                opaque = (p & 0x8000) || tp_off;
+                rgb = rgb555(p);
+                break;
+            }
+            default: {
+                u32 p = load_be32(&vram_[(base + u32(by * bw + bx) * 4) & 0x7FFFC]);
+                opaque = (p & 0x80000000u) || tp_off;
+                rgb = p & 0xFFFFFF;
+                break;
+            }
+            }
+            if (opaque) out[x] = Pixel{rgb, u8(prio), u8(n), cc_en, ratio};
+        }
+        return;
+    }
+
+    // Cell mode
+    const u16 pncn = reg(0x30 + n * 2);
+    const bool pn1 = (pncn & 0x8000) != 0;
+    const bool cnsm = (pncn & 0x4000) != 0;
+    const int pnd_size = pn1 ? 2 : 4;
+    const int psz = chsz ? 16 : 8;
+    const int ppr = 512 / psz;  // patterns per page row
+    const u32 page_bytes = u32(pnd_size) * u32(ppr) * u32(ppr);
+    const int plsz = (reg(0x3A) >> (n * 2)) & 3;
+    const int plane_w = (plsz & 1) ? 1024 : 512, plane_h = (plsz & 2) ? 1024 : 512;
+    const int map_w = plane_w * 2, map_h = plane_h * 2;
+    const u16 mpab = reg(0x40 + n * 4), mpcd = reg(0x42 + n * 4);
+    const u32 planes[4] = {u32(mpab & 0x3F), u32((mpab >> 8) & 0x3F), u32(mpcd & 0x3F), u32((mpcd >> 8) & 0x3F)};
+    const u32 plane_mask = plsz == 3 ? ~3u : plsz == 1 ? ~1u : ~0u;
+    const int cell_shift = chcn == 0 ? 5 : chcn == 1 ? 6 : chcn <= 3 ? 7 : 8;  // bytes per 8x8 cell
+
+    const int py = ((py_full % map_h) + map_h) % map_h;
+    s64 fx = sx;
+    // Cache the last pattern to avoid re-decoding for each pixel
+    u32 last_pn_addr = 0xFFFFFFFF;
+    u32 charnum = 0, palette = 0;
+    bool hf = false, vf = false;
+    for (int x = 0; x < W; x++, fx += zx) {
+        const int px = ((int(fx >> 16) % map_w) + map_w) % map_w;
+        const int pidx = (py / plane_h) * 2 + (px / plane_w);
+        const u32 plane_num = ((u32(mapofs) << 6) | planes[pidx]) & plane_mask;
+        const int lx = px % plane_w, ly = py % plane_h;
+        const u32 page_idx = u32((ly / 512) * (plane_w / 512) + (lx / 512));
+        const u32 page_addr = plane_num * page_bytes + page_idx * page_bytes;
+        const int ox = lx % 512, oy = ly % 512;
+        const u32 pn_addr = (page_addr + u32((oy / psz) * ppr + (ox / psz)) * pnd_size) & 0x7FFFF;
+        if (pn_addr != last_pn_addr) {
+            last_pn_addr = pn_addr;
+            if (!pn1) {
+                const u16 w0 = load_be16(&vram_[pn_addr]);
+                const u16 w1 = load_be16(&vram_[(pn_addr + 2) & 0x7FFFF]);
+                vf = w0 & 0x8000;
+                hf = w0 & 0x4000;
+                palette = w0 & 0x7F;
+                charnum = w1 & 0x7FFF;
+            } else {
+                const u16 pn = load_be16(&vram_[pn_addr]);
+                if (chcn == 0) palette = ((pn >> 12) & 0xF) | (u32((pncn >> 5) & 7) << 4);
+                else palette = u32((pn >> 12) & 7) << 4;
+                if (!cnsm) {
+                    vf = pn & 0x800;
+                    hf = pn & 0x400;
+                    if (!chsz) charnum = (u32(pncn & 0x1F) << 10) | (pn & 0x3FF);
+                    else charnum = (u32(pncn & 0x1C) << 10) | (u32(pn & 0x3FF) << 2) | (pncn & 3);
+                } else {
+                    vf = hf = false;
+                    if (!chsz) charnum = (u32(pncn & 0x1C) << 10) | (pn & 0xFFF);
+                    else charnum = (u32(pncn & 0x10) << 10) | (u32(pn & 0xFFF) << 2) | (pncn & 3);
+                }
+            }
+        }
+        int dx = ox % psz, dy = oy % psz;
+        if (hf) dx = psz - 1 - dx;
+        if (vf) dy = psz - 1 - dy;
+        u32 cell = 0;
+        if (chsz) { cell = u32((dy >> 3) * 2 + (dx >> 3)); dx &= 7; dy &= 7; }
+        const u32 caddr = charnum * 0x20 + (cell << cell_shift);
+        u32 rgb;
+        bool opaque;
+        switch (chcn) {
+        case 0: {
+            u8 b = vram_[(caddr + u32(dy * 4 + dx / 2)) & 0x7FFFF];
+            u8 p = (dx & 1) ? (b & 0xF) : (b >> 4);
+            opaque = p || tp_off;
+            rgb = cram_color(cram_off + palette * 16 + p);
+            break;
+        }
+        case 1: {
+            u8 p = vram_[(caddr + u32(dy * 8 + dx)) & 0x7FFFF];
+            opaque = p || tp_off;
+            rgb = cram_color(cram_off + ((palette & 0x70) << 4) + p);
+            break;
+        }
+        case 2: {
+            u16 p = load_be16(&vram_[(caddr + u32(dy * 8 + dx) * 2) & 0x7FFFE]) & 0x7FF;
+            opaque = p || tp_off;
+            rgb = cram_color(cram_off + p);
+            break;
+        }
+        case 3: {
+            u16 p = load_be16(&vram_[(caddr + u32(dy * 8 + dx) * 2) & 0x7FFFE]);
+            opaque = (p & 0x8000) || tp_off;
+            rgb = rgb555(p);
+            break;
+        }
+        default: {
+            u32 p = load_be32(&vram_[(caddr + u32(dy * 8 + dx) * 4) & 0x7FFFC]);
+            opaque = (p & 0x80000000u) || tp_off;
+            rgb = p & 0xFFFFFF;
+            break;
+        }
+        }
+        if (opaque) out[x] = Pixel{rgb, u8(prio), u8(n), cc_en, ratio};
+    }
+}
+
+void Vdp2::draw_sprite(int y, Pixel* out) {
+    const int W = frame_w;
+    for (int x = 0; x < W; x++) out[x].prio = 0;
+    const u16 spctl = reg(0xE0);
+    const int type = spctl & 0xF;
+    const bool mixed = (spctl & 0x20) != 0;
+    const u32 cram_off = u32((reg(0xE6) >> 4) & 7) << 8;
+    const bool cc_en = (reg(0xEC) >> 6) & 1;
+    const int cc_cond = (spctl >> 12) & 3, cc_num = (spctl >> 8) & 7;
+    u8 prios[8], ratios[8];
+    for (int i = 0; i < 8; i++) {
+        prios[i] = u8((reg(0xF0 + (i / 2) * 2) >> ((i & 1) * 8)) & 7);
+        ratios[i] = u8((reg(0x100 + (i / 2) * 2) >> ((i & 1) * 8)) & 0x1F);
+    }
+    const u8* fb = s_.vdp1.display_fb();
+    const bool fb8 = s_.vdp1.fb_8bit();
+    if (y >= 256) return;
+    for (int x = 0; x < W && x < 512; x++) {
+        u16 pix;
+        if (fb8) pix = fb[(y * 1024 + x)];
+        else pix = load_be16(&fb[(y * 512 + x) * 2]);
+        if (pix == 0) continue;
+        u32 rgb;
+        int pr = 0, cc = 0;
+        if (!fb8 && mixed && (pix & 0x8000)) {
+            rgb = rgb555(pix);
+        } else {
+            u32 dc;
+            switch (type) {
+            case 0: pr = (pix >> 14) & 3; cc = (pix >> 11) & 7; dc = pix & 0x7FF; break;
+            case 1: pr = (pix >> 13) & 7; cc = (pix >> 11) & 3; dc = pix & 0x7FF; break;
+            case 2: pr = (pix >> 14) & 1; cc = (pix >> 11) & 7; dc = pix & 0x7FF; break;
+            case 3: pr = (pix >> 13) & 3; cc = (pix >> 11) & 3; dc = pix & 0x7FF; break;
+            case 4: pr = (pix >> 13) & 3; cc = (pix >> 10) & 7; dc = pix & 0x3FF; break;
+            case 5: pr = (pix >> 12) & 7; cc = (pix >> 11) & 1; dc = pix & 0x7FF; break;
+            case 6: pr = (pix >> 12) & 7; cc = (pix >> 10) & 3; dc = pix & 0x3FF; break;
+            case 7: pr = (pix >> 12) & 7; cc = (pix >> 9) & 7; dc = pix & 0x1FF; break;
+            case 8: pr = (pix >> 7) & 1; dc = pix & 0x7F; break;
+            case 9: pr = (pix >> 7) & 1; cc = (pix >> 6) & 1; dc = pix & 0x3F; break;
+            case 10: pr = (pix >> 6) & 3; dc = pix & 0x3F; break;
+            case 11: cc = (pix >> 6) & 3; dc = pix & 0x3F; break;
+            case 12: pr = (pix >> 7) & 1; dc = pix & 0xFF; break;
+            case 13: pr = (pix >> 7) & 1; cc = (pix >> 6) & 1; dc = pix & 0xFF; break;
+            case 14: pr = (pix >> 6) & 3; dc = pix & 0xFF; break;
+            default: cc = (pix >> 6) & 3; dc = pix & 0xFF; break;
+            }
+            if (dc == 0) continue;
+            rgb = cram_color(cram_off + dc);
+        }
+        const u8 p = prios[pr];
+        if (p == 0) continue;
+        bool cc_ok = cc_en;
+        if (cc_ok) {
+            switch (cc_cond) {
+            case 0: cc_ok = p <= cc_num; break;
+            case 1: cc_ok = p == cc_num; break;
+            case 2: cc_ok = p >= cc_num; break;
+            default: cc_ok = (pix & 0x8000) != 0; break;
+            }
+        }
+        out[x] = Pixel{rgb, p, 6, cc_ok, ratios[cc]};
+    }
+}
+
+void Vdp2::render_line(int y) {
+    if (y >= frame_h || y >= kMaxH) return;
+    lines_rendered++;
+    u32* dst = &frame[size_t(y) * kMaxW];
+    const int W = frame_w;
+    if (!display_on()) {
+        std::fill(dst, dst + W, 0xFF000000u);
+        return;
+    }
+    if ((reg(0x20) & 0x30) && !warned_rbg_) {
+        warned_rbg_ = true;
+        std::fprintf(stderr, "[vdp2] rotation background enabled (not emulated yet)\n");
+    }
+    if ((reg(0xD8) | reg(0xDA) | reg(0xDC) | reg(0xDE)) && !warned_win_) {
+        warned_win_ = true;
+        TM_LOG(Vdp2, "window control in use (not emulated yet)");
+    }
+
+    static Pixel layers[5][kMaxW];
+    for (int n = 0; n < 4; n++) draw_nbg(n, y, layers[n]);
+    draw_sprite(y, layers[4]);
+
+    // Back screen
+    const u16 bktau = reg(0xAC);
+    u32 bk_addr = ((u32(bktau & 7) << 16) | reg(0xAE)) << 1;
+    if (bktau & 0x8000) bk_addr += u32(y) * 2;
+    const u32 back = rgb555(load_be16(&vram_[bk_addr & 0x7FFFE]));
+
+    const u16 ccctl = reg(0xEC);
+    const bool add_mode = (ccctl & 0x100) != 0;
+    const u16 clofen = reg(0x110), clofsl = reg(0x112);
+    auto offs = [&](u32 r) { s32 v = s32(reg(r) & 0x1FF); return v & 0x100 ? v - 0x200 : v; };
+    const s32 oa[3] = {offs(0x114), offs(0x116), offs(0x118)};
+    const s32 ob[3] = {offs(0x11A), offs(0x11C), offs(0x11E)};
+
+    // Tie-break order: sprite, RBG0, NBG0, NBG1, NBG2, NBG3
+    static const int order[5] = {4, 0, 1, 2, 3};
+    for (int x = 0; x < W; x++) {
+        const Pixel* top = nullptr;
+        const Pixel* second = nullptr;
+        for (int k = 0; k < 5; k++) {
+            const Pixel& p = layers[order[k]][x];
+            if (!p.prio) continue;
+            if (!top || p.prio > top->prio) { second = top; top = &p; }
+            else if (!second || p.prio > second->prio) second = &p;
+        }
+        u32 rgb;
+        int layer_id;
+        if (!top) {
+            rgb = back;
+            layer_id = 5;
+        } else {
+            rgb = top->rgb;
+            layer_id = top->layer;
+            if (top->cc) {
+                const u32 under = second ? second->rgb : back;
+                u32 out = 0;
+                for (int sh = 0; sh < 24; sh += 8) {
+                    int a = int((rgb >> sh) & 0xFF), b = int((under >> sh) & 0xFF);
+                    int c = add_mode ? std::min(a + b, 255) : (a * (32 - top->ratio) + b * top->ratio) >> 5;
+                    out |= u32(c) << sh;
+                }
+                rgb = out;
+            }
+        }
+        if (clofen & (1 << layer_id)) {
+            const s32* o = (clofsl & (1 << layer_id)) ? ob : oa;
+            u32 out = 0;
+            for (int c = 0; c < 3; c++) {
+                int v = int((rgb >> (c * 8)) & 0xFF) + o[c];
+                out |= u32(std::clamp(v, 0, 255)) << (c * 8);
+            }
+            rgb = out;
+        }
+        dst[x] = 0xFF000000u | rgb;
+    }
+}
+
+}  // namespace thunder

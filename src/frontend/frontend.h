@@ -1,0 +1,22 @@
+// ThunderMan - frontend interface
+#pragma once
+#include <string>
+
+namespace thunder {
+
+struct Saturn;
+
+struct Options {
+    std::string cue;
+    std::string save_dir = "saves";
+    int headless_frames = -1;      // >= 0: run without a window for N frames
+    std::string dump_frame;        // headless: write the last frame as PPM
+    double cd_speed = 1.0;
+    int scale = 3;
+    bool fullscreen = false;
+};
+
+int run_sdl(Saturn& s, Options& opt);
+bool pick_disc_dialog(std::string& out);
+
+}  // namespace thunder

@@ -1,0 +1,54 @@
+// ThunderMan - the whole machine and its scheduler
+#pragma once
+#include "core/backup.h"
+#include "core/bus.h"
+#include "core/cdblock.h"
+#include "core/disc.h"
+#include "core/hle_bios.h"
+#include "core/scsp.h"
+#include "core/scu.h"
+#include "core/sh2.h"
+#include "core/smpc.h"
+#include "core/vdp1.h"
+#include "core/vdp2.h"
+#include <string>
+#include <vector>
+
+namespace thunder {
+
+struct Saturn {
+    Saturn();
+
+    // Loads the disc, validates it is the supported game and performs the HLE boot.
+    bool boot(const std::string& cue_path, std::string& err);
+    // Runs one full video frame (263 NTSC lines).
+    void run_frame();
+    void start_slave();
+
+    // Memory
+    std::vector<u8> bios;    // 512 KB, synthesized: HLE trap stubs only
+    std::vector<u8> lwram;   // 1 MB low work RAM
+    std::vector<u8> hwram;   // 1 MB high work RAM
+    std::vector<u8> backup;  // 32 KB battery backup RAM (odd bytes on bus)
+
+    Disc disc;
+    Bus bus;
+    Sh2 msh2;
+    Sh2 ssh2;
+    Scu scu;
+    Smpc smpc;
+    Vdp1 vdp1;
+    Vdp2 vdp2;
+    Scsp scsp;
+    CdBlock cd;
+    HleBios hle;
+    BackupLib backup_lib;
+
+    u64 frame_count = 0;
+    std::string game_id;
+
+    static constexpr int kLinesPerFrame = 263;
+    static constexpr int kCyclesPerLine = 1820;  // ~28.6 MHz / (60 * 263)
+};
+
+}  // namespace thunder
