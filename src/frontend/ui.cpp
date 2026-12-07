@@ -925,6 +925,17 @@ void touch_settings(App& app) {
         dirty |= ImGui::SliderInt("##tvpos", &c.touch_vpos, -20, 20, c.touch_vpos ? "%+d" : "Default");
         row("Vibration", "A short click on each press.");
         dirty |= toggle("##thap", &c.touch_haptics);
+        row("Quick save / load", "Two buttons next to Menu: save a state, and load it back, in one tap.");
+        dirty |= toggle("##tquick", &c.touch_quick_states);
+        if (c.touch_quick_states) {
+            row("Quick slot", "The save state slot the two buttons use (also in Save states).");
+            static const char* const kSlotNames[kStateSlots] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+            int slot = std::clamp(c.state_slot, 1, kStateSlots) - 1;
+            if (segmented("tslot", kSlotNames, kStateSlots, &slot)) {
+                c.state_slot = slot + 1;
+                dirty = true;
+            }
+        }
         row("Layout", "Drag each control to where your thumbs want it.");
         const float bw = (ImGui::GetContentRegionAvail().x - 10 * s) * 0.5f;
         if (ImGui::Button("Edit layout", ImVec2(bw, 0))) {

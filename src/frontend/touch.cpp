@@ -14,6 +14,7 @@
 #include "imgui.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace thunder {
@@ -178,6 +179,15 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
     x = fx - ru * 2.7f; y = top;
     anchor(TE_DISPLAY, x, y);
     display_ = {x, y, ru};
+    // Quick save and quick load, to the right of Menu
+    quick_ = c.touch_quick_states;
+    const float mx = std::max(sl + m * 0.6f + ru, dx - R + ru);
+    x = mx + ru * 2.7f; y = top;
+    anchor(TE_SAVE, x, y);
+    save_ = {x, y, ru};
+    x = mx + ru * 5.4f; y = top;
+    anchor(TE_LOAD, x, y);
+    load_ = {x, y, ru};
 }
 
 // ---------------------------------------------------------------- input
@@ -225,9 +235,9 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
     if (!active) return;  // a new touch while the controls are not on screen
     used = true;
     // Taps
-    bool* const taps[3] = {&menu_tap_, &display_tap_, &fast_tap_};
-    const Circle* const tc[3] = {&menu_, &display_, &fast_};
-    for (int i = 0; i < 3; i++)
+    bool* const taps[5] = {&menu_tap_, &display_tap_, &fast_tap_, &save_tap_, &load_tap_};
+    const Circle* const tc[5] = {&menu_, &display_, &fast_, &save_, &load_};
+    for (int i = 0; i < (quick_ ? 5 : 3); i++)
         if (in_circle(*tc[i], x, y, 1.35f)) {
             *taps[i] = true;
             haptic_ = true;
@@ -274,6 +284,8 @@ int TouchHud::element_at(float x, float y) const {
     if (in_circle(menu_, x, y, 1.3f)) return TE_MENU;
     if (in_circle(display_, x, y, 1.3f)) return TE_DISPLAY;
     if (in_circle(fast_, x, y, 1.3f)) return TE_FAST;
+    if (quick_ && in_circle(save_, x, y, 1.3f)) return TE_SAVE;
+    if (quick_ && in_circle(load_, x, y, 1.3f)) return TE_LOAD;
     if (in_pill(l_, x, y, 1.3f)) return TE_L;
     if (in_pill(r_, x, y, 1.3f)) return TE_R;
     if (in_pill(start_, x, y, 1.3f)) return TE_START;
@@ -458,6 +470,40 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         }
     }
 
+    // Quick save: a floppy disk; quick load: an arrow turning back. The slot they
+    // use is on a small badge.
+    if (quick_) {
+        auto badge = [&](const Circle& b) {
+            char num[4];
+            std::snprintf(num, sizeof(num), "%d", std::clamp(c.state_slot, 1, kStateSlots));
+            const float br = b.r * 0.42f, bx = b.x + b.r * 0.72f, by = b.y + b.r * 0.72f;
+            dl->AddCircleFilled(ImVec2(bx, by), br, p.c(112, 70, 236, 0.97f), 24);
+            dl->AddCircle(ImVec2(bx, by), br, p.c(214, 200, 255, 0.9f), 24, std::max(1.0f, br * 0.12f));
+            text(num, bx, by, br * 1.45f, p.c(255, 255, 255, 1.0f));
+        };
+        round_button(save_, anim_tap_[3], false);
+        {
+            const float s = save_.r * 0.9f, t = std::max(1.2f, save_.r * 0.1f);
+            const ImVec2 a(save_.x - s * 0.5f, save_.y - s * 0.5f), b(save_.x + s * 0.5f, save_.y + s * 0.5f);
+            dl->AddRect(a, b, icon, s * 0.14f, t);
+            dl->AddRectFilled(ImVec2(a.x + s * 0.24f, a.y + t * 0.5f), ImVec2(b.x - s * 0.2f, a.y + s * 0.34f), icon, s * 0.04f);  // shutter
+            dl->AddRect(ImVec2(a.x + s * 0.2f, a.y + s * 0.56f), ImVec2(b.x - s * 0.2f, b.y - t * 0.5f), icon, s * 0.06f, t * 0.8f);  // label
+            badge(save_);
+        }
+        round_button(load_, anim_tap_[4], false);
+        {
+            const float r = load_.r * 0.4f, t = std::max(1.3f, load_.r * 0.11f);
+            dl->PathArcTo(ImVec2(load_.x, load_.y), r, kPi * 1.15f, kPi * 2.85f, 32);
+            dl->PathStroke(icon, t);
+            const float a0 = kPi * 1.15f;  // arrow head at the start of the arc, pointing back up
+            const ImVec2 tip(load_.x + std::cos(a0) * r, load_.y + std::sin(a0) * r);
+            const float h = load_.r * 0.24f;
+            dl->AddTriangleFilled(ImVec2(tip.x - h * 0.75f, tip.y - h * 0.15f), ImVec2(tip.x + h * 0.55f, tip.y - h * 0.35f),
+                                  ImVec2(tip.x - h * 0.1f, tip.y + h * 0.85f), icon);
+            badge(load_);
+        }
+    }
+
     // ---- Editor: show what can be dragged
     if (editing_) {
         auto mark_c = [&](const Circle& b, int e) {
@@ -472,6 +518,10 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         mark_c(menu_, TE_MENU);
         mark_c(display_, TE_DISPLAY);
         mark_c(fast_, TE_FAST);
+        if (quick_) {
+            mark_c(save_, TE_SAVE);
+            mark_c(load_, TE_LOAD);
+        }
         mark_p(l_, TE_L);
         mark_p(r_, TE_R);
         mark_p(start_, TE_START);

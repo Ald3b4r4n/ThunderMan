@@ -3,8 +3,8 @@
 // Three regions in landscape: the D-pad on the left, the picture in the middle
 // and the six action buttons (a ring: Y at 12 o'clock, then Z, C, B, A, X
 // clockwise) on the right. L and R sit above the two clusters, START in a strip
-// under the picture, Menu in the top-left corner, display mode and fast forward
-// in the top-right corner. Everything is sized from the screen height, so the
+// under the picture, Menu with quick save and quick load in the top-left corner,
+// display mode and fast forward in the top-right corner. Everything is sized from the screen height, so the
 // layout follows any resolution, aspect ratio or display cutout.
 #pragma once
 #include "core/common.h"
@@ -33,6 +33,8 @@ public:
     bool take_menu() { return take(menu_tap_); }
     bool take_display() { return take(display_tap_); }
     bool take_fast() { return take(fast_tap_); }
+    bool take_save() { return take(save_tap_); }   // quick save to the current slot
+    bool take_load() { return take(load_tap_); }   // quick load of the current slot
     bool take_haptic() { return take(haptic_); }  // something was just pressed
 
     void draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, float dt);
@@ -67,14 +69,15 @@ private:
     float ww_ = 1, wh_ = 1;
     SDL_FRect picture_{0, 0, 1, 1};
     bool split_ = false;
-    Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{};
+    Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{}, save_{}, load_{};
+    bool quick_ = true;  // quick save / load buttons shown
     Pill l_{}, r_{}, start_{};
     Circle act_[6]{};
     float off_[TE_COUNT][2] = {};
 
     // Input
     std::map<SDL_FingerID, Finger> fingers_;
-    bool menu_tap_ = false, display_tap_ = false, fast_tap_ = false, haptic_ = false;
+    bool menu_tap_ = false, display_tap_ = false, fast_tap_ = false, save_tap_ = false, load_tap_ = false, haptic_ = false;
     u16 held_ = 0, prev_held_ = 0;
 
     // Editor
@@ -85,7 +88,7 @@ private:
 
     // Press animation, 0..1, per pad bit / tap button
     float anim_[16] = {};
-    float anim_tap_[3] = {};
+    float anim_tap_[5] = {};  // Menu, display, fast, save, load
 };
 
 }  // namespace thunder

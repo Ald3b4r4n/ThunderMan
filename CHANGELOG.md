@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.5 - 2026-12-07
+
+Quick save and quick load on the touch screen.
+
+- Android: two new round buttons next to Menu, in the top-left corner. The floppy
+  disk saves a state and the turning arrow loads it back, in one tap, while
+  playing; a badge shows the slot they use and a message confirms each one.
+- Settings > Touch controls: *Quick save / load* turns the buttons on or off, and
+  *Quick slot* picks their slot (1 to 8, the same as Save states). Both buttons
+  can be moved in the layout editor.
+
 ## 0.8.4 - 2026-12-07
 
 Calmer, steadier scrolling in the menu.

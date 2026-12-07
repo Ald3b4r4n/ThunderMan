@@ -41,7 +41,7 @@ int pad_from_string(const std::string& s) {
 }  // namespace
 
 const char* touch_element_key(int e) {
-    static const char* const k[TE_COUNT] = {"dpad", "actions", "l", "r", "start", "menu", "display", "fast"};
+    static const char* const k[TE_COUNT] = {"dpad", "actions", "l", "r", "start", "menu", "display", "fast", "save", "load"};
     return e >= 0 && e < TE_COUNT ? k[e] : "?";
 }
 
@@ -138,6 +138,7 @@ void Config::load(const std::string& path) {
     get_i("touch_glow", touch_glow, 0, 100);
     get_i("touch_vpos", touch_vpos, -20, 20);
     get_b("touch_haptics", touch_haptics);
+    get_b("touch_quick_states", touch_quick_states);
     get_i("touch_mode", touch_mode, 0, TOUCH_MODE_COUNT - 1);
     for (int e = 0; e < TE_COUNT; e++) {
         auto it = kv.find(std::string("touch_off_") + touch_element_key(e));
@@ -195,7 +196,8 @@ void Config::save(const std::string& path) const {
     f << "stick_as_dpad=" << stick_as_dpad << "\ndeadzone=" << deadzone << "\n";
     f << "touch_controls=" << touch_controls << "\ntouch_autohide=" << touch_autohide << "\ntouch_size=" << touch_size
       << "\ntouch_opacity=" << touch_opacity << "\ntouch_glow=" << touch_glow << "\ntouch_vpos=" << touch_vpos
-      << "\ntouch_haptics=" << touch_haptics << "\ntouch_mode=" << touch_mode << "\n";
+      << "\ntouch_haptics=" << touch_haptics << "\ntouch_mode=" << touch_mode
+      << "\ntouch_quick_states=" << touch_quick_states << "\n";
     for (int e = 0; e < TE_COUNT; e++)
         f << "touch_off_" << touch_element_key(e) << "=" << touch_off[e][0] << "," << touch_off[e][1] << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";

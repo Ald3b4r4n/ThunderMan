@@ -726,6 +726,8 @@ int run_sdl(Saturn& s, Options& opt) {
         // Touch controls: Menu, display mode and fast forward buttons, vibration
         if (app.touch.take_menu()) set_menu(app, true);
         if (app.touch.take_fast()) app.fast = !app.fast;
+        if (app.touch.take_save() && app.booted) app.save_state_slot(app.cfg.state_slot);
+        if (app.touch.take_load() && app.booted) app.load_state_slot(app.cfg.state_slot);
         if (app.touch.take_display()) {
             app.cfg.touch_mode = (app.cfg.touch_mode + 1) % TOUCH_MODE_COUNT;
             app.cfg.save(app.cfg_path);
