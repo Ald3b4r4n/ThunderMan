@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" TM_VERSION)
 string(STRIP "${TM_VERSION}" TM_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
 project(ThunderMan VERSION ${TM_VERSION} LANGUAGES C CXX)
 
@@ -49,12 +50,24 @@ FetchContent_Declare(musashi
 FetchContent_MakeAvailable(musashi)
 set(MUSASHI_GEN ${CMAKE_BINARY_DIR}/musashi-gen)
 file(MAKE_DIRECTORY ${MUSASHI_GEN})
-add_executable(m68kmake ${musashi_SOURCE_DIR}/m68kmake.c)
-target_compile_definitions(m68kmake PRIVATE _CRT_SECURE_NO_WARNINGS)
+if(CMAKE_CROSSCOMPILING)
+  # m68kmake must run on the build machine: cross builds (Android) take the one
+  # from a native build, e.g. -DTM_M68KMAKE=build/m68kmake.exe
+  if(NOT TM_M68KMAKE)
+    message(FATAL_ERROR "Cross build: set TM_M68KMAKE to a native m68kmake (build the desktop version first)")
+  endif()
+  set(M68KMAKE_CMD ${TM_M68KMAKE})
+  set(M68KMAKE_DEP ${TM_M68KMAKE})
+else()
+  add_executable(m68kmake ${musashi_SOURCE_DIR}/m68kmake.c)
+  target_compile_definitions(m68kmake PRIVATE _CRT_SECURE_NO_WARNINGS)
+  set(M68KMAKE_CMD m68kmake)
+  set(M68KMAKE_DEP m68kmake)
+endif()
 add_custom_command(
   OUTPUT ${MUSASHI_GEN}/m68kops.c ${MUSASHI_GEN}/m68kops.h
-  COMMAND m68kmake ${MUSASHI_GEN} ${musashi_SOURCE_DIR}/m68k_in.c
-  DEPENDS m68kmake ${musashi_SOURCE_DIR}/m68k_in.c
+  COMMAND ${M68KMAKE_CMD} ${MUSASHI_GEN} ${musashi_SOURCE_DIR}/m68k_in.c
+  DEPENDS ${M68KMAKE_DEP} ${musashi_SOURCE_DIR}/m68k_in.c
   COMMENT "Generating Musashi opcode tables")
 add_library(musashi STATIC
   ${musashi_SOURCE_DIR}/m68kcpu.c
@@ -97,7 +110,14 @@ else()
   target_compile_options(tmcore PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
-add_executable(ThunderMan src/main.cpp)
+if(ANDROID)
+  # SDL's Java activity loads the program as libmain.so
+  add_library(ThunderMan SHARED src/main.cpp src/frontend/android.cpp)
+  set_target_properties(ThunderMan PROPERTIES OUTPUT_NAME main)
+  target_link_libraries(ThunderMan PRIVATE android log)
+else()
+  add_executable(ThunderMan src/main.cpp)
+endif()
 target_link_libraries(ThunderMan PRIVATE tmcore)
 if(TM_WITH_SDL)
   target_sources(ThunderMan PRIVATE
@@ -107,7 +127,8 @@ if(TM_WITH_SDL)
     src/frontend/ui.cpp
     src/frontend/gpu_filters.cpp
     src/frontend/mapper.cpp
-    src/frontend/states.cpp)
+    src/frontend/states.cpp
+    src/frontend/touch.cpp)
   target_compile_definitions(ThunderMan PRIVATE TM_WITH_SDL=1)
   target_link_libraries(ThunderMan PRIVATE SDL3::SDL3-static imgui)
   if(MSVC)
@@ -115,7 +136,9 @@ if(TM_WITH_SDL)
   endif()
 endif()
 
-enable_testing()
-add_executable(sh2_tests tests/sh2_tests.cpp)
-target_link_libraries(sh2_tests PRIVATE tmcore)
-add_test(NAME sh2_tests COMMAND sh2_tests)
+if(NOT ANDROID)
+  enable_testing()
+  add_executable(sh2_tests tests/sh2_tests.cpp)
+  target_link_libraries(sh2_tests PRIVATE tmcore)
+  add_test(NAME sh2_tests COMMAND sh2_tests)
+endif()

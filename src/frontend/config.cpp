@@ -120,6 +120,9 @@ void Config::load(const std::string& path) {
     get_i("music_volume", music_volume, 0, 100);
     get_b("stick_as_dpad", stick_as_dpad);
     get_i("deadzone", deadzone, 5, 90);
+    get_b("touch_controls", touch_controls);
+    get_i("touch_size", touch_size, 50, 160);
+    get_i("touch_opacity", touch_opacity, 10, 100);
     get_b("cheat_lives", cheat_lives);
     get_b("cheat_health", cheat_health);
     get_b("cheat_jump", cheat_jump);
@@ -165,6 +168,7 @@ void Config::save(const std::string& path) const {
     f << "scanlines=" << scanlines << "\nfsr_sharpness=" << fsr_sharpness << "\ncrt_mask=" << crt_mask << "\n";
     f << "volume=" << volume << "\nmusic_volume=" << music_volume << "\n";
     f << "stick_as_dpad=" << stick_as_dpad << "\ndeadzone=" << deadzone << "\n";
+    f << "touch_controls=" << touch_controls << "\ntouch_size=" << touch_size << "\ntouch_opacity=" << touch_opacity << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";
     f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
     f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\ncheat_gold_fist=" << cheat_gold_fist

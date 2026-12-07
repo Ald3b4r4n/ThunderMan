@@ -62,6 +62,9 @@ struct Config {
     int pad[ACT_COUNT];         // SDL_GamepadButton or kPad*
     bool stick_as_dpad = true;
     int deadzone = 35;          // %
+    bool touch_controls = true; // Android: on-screen pad (hidden while a controller is in use)
+    int touch_size = 100;       // %
+    int touch_opacity = 60;     // %
 
     // Cheats
     bool cheat_lives = false;

@@ -1,0 +1,12 @@
+// ThunderMan - Android helpers (Java side: ThunderManActivity)
+#pragma once
+#include <string>
+
+namespace thunder::android {
+
+std::string files_dir();        // app folder in shared storage: settings, saves, maps
+std::string storage_root();     // the phone's shared storage, e.g. /storage/emulated/0
+bool has_file_access();         // may read disc images anywhere in shared storage
+void request_file_access();     // opens the system's "all files access" screen (or asks)
+
+}  // namespace thunder::android

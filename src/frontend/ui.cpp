@@ -6,6 +6,9 @@
 #include "frontend/app.h"
 #include "core/path_util.h"
 #include "imgui.h"
+#if defined(__ANDROID__)
+#include "frontend/android.h"
+#endif
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -368,6 +371,12 @@ void big_button(App& app, const char* label, bool primary, ImVec2 size, bool* pr
     ImGui::PopStyleColor(4);
 }
 
+#if defined(__ANDROID__)
+constexpr const char* kNoPadName = "touch";
+#else
+constexpr const char* kNoPadName = "keyboard";
+#endif
+
 void page_home(App& app) {
     Config& c = app.cfg;
     ImGui::PushFont(app.font_title, 50.0f);
@@ -385,11 +394,12 @@ void page_home(App& app) {
         ImGui::TextUnformatted("No disc selected");
         ImGui::PopStyleColor();
     }
-    int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump) + int(c.cheat_powers);
+    int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump) + int(c.cheat_powers) + int(c.cheat_double_jump) +
+                 int(c.cheat_heli) + int(c.cheat_gold_fist);
     const char* pad = app.pad ? SDL_GetGamepadName(app.pad) : nullptr;
     ImGui::SameLine();
     muted("·  ThunderMan %s  ·  %s  ·  %s  ·  cheats: %d on", TM_VERSION, app.active_renderer.c_str(),
-          pad ? pad : "keyboard", cheats);
+          pad ? pad : kNoPadName, cheats);
     if (!c.last_played.empty()) {
         ImGui::TextUnformatted("Last session");
         ImGui::SameLine();
@@ -403,7 +413,7 @@ void page_home(App& app) {
         muted("First run: choose your disc image, then press Play.");
     }
 
-    section_title(app, "DISC IMAGE", "Your own copy of Rayman (USA) for Sega Saturn, as a CUE/BIN image. It never leaves this PC.");
+    section_title(app, "DISC IMAGE", "Your own copy of Rayman (USA) for Sega Saturn, as a CUE/BIN image. It never leaves this device.");
     ImGui::PushStyleColor(ImGuiCol_Text, have_disc ? kText : kMuted);
     ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x * 0.72f);
     ImGui::TextUnformatted(have_disc ? c.disc.c_str() : "(none)");
@@ -421,8 +431,10 @@ void page_home(App& app) {
     int fsel = c.filter;
     if (segmented("filter", kFilterShort, FILTER_COUNT, &fsel)) choose_filter(app, fsel);
     if (filter_needs_gpu(c.filter) && !app.gpu.ok()) muted("Shaders unavailable: %s", app.gpu_why.c_str());
+#if !defined(__ANDROID__)
     muted("%s  save state  ·  %s  load  ·  %s  map  ·  slot %d", key_label(c.keys[ACT_SAVE_STATE]).c_str(),
           key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(), c.state_slot);
+#endif
 
     // Action buttons, bottom right
     const float s = app.ui_scale;
@@ -476,6 +488,7 @@ void page_settings(App& app) {
 
     section_title(app, "DISPLAY");
     if (begin_rows("display")) {
+#if !defined(__ANDROID__)
         row("Window size", "320x224 times this factor. F11 or Alt+Enter toggles fullscreen.");
         static const char* const kScales[] = {"1x", "2x", "3x", "4x", "5x", "6x"};
         int sc = std::clamp(c.scale, 1, 6) - 1;
@@ -484,6 +497,7 @@ void page_settings(App& app) {
         ImGui::EndDisabled();
         row("Fullscreen", "Borderless, at the desktop resolution.");
         if (toggle("##fs", &c.fullscreen)) app.req_window_size = true;
+#endif
         row("Renderer", "Graphics API used to draw the picture and this menu.");
         {
             const char* cur = c.renderer.empty() ? "Automatic" : c.renderer.c_str();
@@ -592,6 +606,20 @@ const char* rayman_hint(int a) {
 
 void page_controls(App& app) {
     Config& c = app.cfg;
+#if defined(__ANDROID__)
+    section_title(app, "TOUCH CONTROLS", "On-screen pad while playing. It hides while a controller is in use and comes back on a touch.");
+    if (begin_rows("touch")) {
+        row("Show touch controls");
+        if (toggle("##touch", &c.touch_controls)) c.save(app.cfg_path);
+        row("Size");
+        if (ImGui::SliderInt("##tsize", &c.touch_size, 50, 160, "%d%%")) c.save(app.cfg_path);
+        row("Opacity");
+        if (ImGui::SliderInt("##topa", &c.touch_opacity, 10, 100, "%d%%")) c.save(app.cfg_path);
+        ImGui::EndTable();
+    }
+    muted("Bluetooth and USB controllers work too; bindings below.");
+    ImGui::Dummy(ImVec2(0, 8 * app.ui_scale));
+#endif
     static int device = 0;
     const char* const kDevices[] = {"Keyboard", "Controller"};
     segmented("device", kDevices, 2, &device, 420 * app.ui_scale);
@@ -1203,6 +1231,96 @@ void nav_item(App& app, int page) {
     ImGui::PopID();
 }
 
+#if defined(__ANDROID__)
+// Built-in browser for the disc image: Android has no desktop file dialog that
+// returns a real path, and the .cue needs its .bin files next to it.
+void disc_browser(App& app) {
+    namespace fs = std::filesystem;
+    const float s = app.ui_scale;
+    static Uint64 access_checked = 0;
+    static bool access = false;
+    static std::string listed;
+    static std::vector<std::pair<std::string, bool>> entries;  // name, is folder
+    const Uint64 now = SDL_GetTicksNS();
+    if (now - access_checked > 1000000000ull || access_checked == 0) {
+        const bool before = access;
+        access = android::has_file_access();
+        access_checked = now;
+        if (access != before) listed.clear();
+    }
+
+    section_title(app, "CHOOSE YOUR DISC IMAGE", "Pick the .cue file of your Rayman (USA) disc; its .bin files must be in the same folder.");
+    if (!access) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
+        ImGui::TextWrapped("ThunderMan needs permission to read files to open a disc image from your storage.");
+        ImGui::PopStyleColor();
+        if (ImGui::Button("Allow access to files", ImVec2(360 * s, 0))) android::request_file_access();
+        muted("Turn on \"Allow access to manage all files\" for ThunderMan, then come back.");
+        ImGui::Dummy(ImVec2(0, 8 * s));
+    }
+
+    const std::string root = android::storage_root();
+    if (ImGui::Button("Up", ImVec2(110 * s, 0))) {
+        const fs::path parent = u8_to_path(app.browse_dir).parent_path();
+        if (!parent.empty()) app.browse_dir = path_to_u8(parent);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Storage", ImVec2(150 * s, 0))) app.browse_dir = root;
+    ImGui::SameLine();
+    if (ImGui::Button("Download", ImVec2(160 * s, 0))) app.browse_dir = root + "/Download";
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(140 * s, 0))) app.browser_open = false;
+    muted("%s", app.browse_dir.c_str());
+
+    if (listed != app.browse_dir) {
+        listed = app.browse_dir;
+        entries.clear();
+        std::error_code ec;
+        for (fs::directory_iterator it(u8_to_path(listed), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+             it.increment(ec)) {
+            const std::string name = path_to_u8(it->path().filename());
+            if (name.empty() || name[0] == '.') continue;
+            std::error_code e2;
+            if (it->is_directory(e2)) { entries.push_back({name, true}); continue; }
+            std::string ext = path_to_u8(it->path().extension());
+            for (char& ch : ext) ch = char(std::tolower(u8(ch)));
+            if (ext == ".cue") entries.push_back({name, false});
+        }
+        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+            if (a.second != b.second) return a.second;  // folders first
+            std::string x = a.first, y = b.first;
+            for (char& ch : x) ch = char(std::tolower(u8(ch)));
+            for (char& ch : y) ch = char(std::tolower(u8(ch)));
+            return x < y;
+        });
+    }
+
+    ImGui::BeginChild("files", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    if (entries.empty()) muted(access ? "No folders or .cue files here." : "Nothing to show yet.");
+    const float row_h = ImGui::GetFrameHeight() * 1.5f;
+    for (const auto& [name, dir] : entries) {
+        ImGui::PushStyleColor(ImGuiCol_Text, dir ? kText : kAccent);
+        const std::string label = dir ? "[ ]  " + name : "(o)  " + name;
+        if (ImGui::Selectable(label.c_str(), false, 0, ImVec2(0, row_h))) {
+            const std::string full = path_to_u8(u8_to_path(app.browse_dir) / u8_to_path(name));
+            if (dir) {
+                app.browse_dir = full;
+            } else {
+                std::lock_guard<std::mutex> lk(app.dialog_mtx);
+                app.dialog_result = full;
+                app.dialog_done = true;
+                app.browser_open = false;
+            }
+        }
+        ImGui::PopStyleColor();
+    }
+    // Drag to scroll with a finger
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6.0f * s))
+        ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
+    ImGui::EndChild();
+}
+#endif
+
 void draw_menu(App& app) {
     const float s = app.ui_scale;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -1255,11 +1373,19 @@ void draw_menu(App& app) {
         ImGui::Dummy(ImVec2(0, 6 * s));
         const char* pn = app.pad ? SDL_GetGamepadName(app.pad) : nullptr;
         ImGui::PushStyleColor(ImGuiCol_Text, pn ? kGood : kMuted);
+#if defined(__ANDROID__)
+        ImGui::TextUnformatted(pn ? "Controller ready" : "Touch controls");
+        ImGui::PopStyleColor();
+        ImGui::PushFont(app.font_body, 13.0f);
+        muted("%s", pn ? pn : "Pair a Bluetooth controller any time");
+        muted("v%s  ·  %s", TM_VERSION, app.booted ? "Back: return to game" : "Back / MENU: menu in game");
+#else
         ImGui::TextUnformatted(pn ? "Controller ready" : "Keyboard");
         ImGui::PopStyleColor();
         ImGui::PushFont(app.font_body, 13.0f);
         muted("%s", pn ? pn : "Connect an Xbox controller any time");
         muted("v%s  ·  %s", TM_VERSION, app.booted ? "Esc / View: back to game" : "Esc / View: menu in game");
+#endif
         ImGui::PopFont();
     }
     ImGui::EndChild();
@@ -1286,6 +1412,9 @@ void draw_menu(App& app) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         const bool fixed = app.page == PAGE_HOME || app.page == PAGE_MAP;
         ImGui::BeginChild("page", ImVec2(0, 0), 0, fixed ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0);
+#if defined(__ANDROID__)
+        if (app.browser_open) { disc_browser(app); } else
+#endif
         switch (app.page) {
         case PAGE_HOME: page_home(app); break;
         case PAGE_SETTINGS: page_settings(app); break;
@@ -1296,6 +1425,12 @@ void draw_menu(App& app) {
         case PAGE_MAP: page_map(app); break;
         }
         ImGui::Dummy(ImVec2(0, 20 * s));
+#if defined(__ANDROID__)
+        // Drag to scroll with a finger (not while a control is being used)
+        if (!fixed && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemActive() &&
+            ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6.0f * s))
+            ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
+#endif
         ImGui::EndChild();
         ImGui::PopStyleVar();
     }
@@ -1358,23 +1493,37 @@ void App::ui_init() {
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
 
-    // Segoe UI ships with Windows; it is loaded from the system, not bundled.
+    // System fonts, loaded from the system, not bundled: Segoe UI on Windows,
+    // Roboto (or Noto / Droid Sans) on Android.
     std::string fonts;
+#if defined(__ANDROID__)
+    fonts = "/system/fonts/";
+#else
     if (const char* windir = std::getenv("WINDIR")) fonts = std::string(windir) + "\\Fonts\\";
-    auto load = [&](const char* file, float size) -> ImFont* {
+#endif
+    auto load_one = [&](const char* file, float size) -> ImFont* {
         if (fonts.empty()) return nullptr;
         std::error_code ec;
         const std::string p = fonts + file;
         if (!std::filesystem::exists(p, ec)) return nullptr;
         return io.Fonts->AddFontFromFileTTF(p.c_str(), size);
     };
-    font_body = load("segoeui.ttf", 17.0f);
+    auto load = [&](std::initializer_list<const char*> files, float size) -> ImFont* {
+        for (const char* f : files)
+            if (ImFont* font = load_one(f, size)) return font;
+        return nullptr;
+    };
+#if defined(__ANDROID__)
+    font_body = load({"Roboto-Regular.ttf", "NotoSans-Regular.ttf", "DroidSans.ttf"}, 17.0f);
+    font_bold = load({"Roboto-Medium.ttf", "Roboto-Bold.ttf", "NotoSans-Bold.ttf", "DroidSans-Bold.ttf"}, 17.0f);
+    font_title = load({"Roboto-Black.ttf", "Roboto-Bold.ttf", "NotoSans-Bold.ttf", "DroidSans-Bold.ttf"}, 40.0f);
+#else
+    font_body = load({"segoeui.ttf"}, 17.0f);
+    font_bold = load({"seguisb.ttf", "segoeuib.ttf"}, 17.0f);
+    font_title = load({"seguibl.ttf", "segoeuib.ttf"}, 40.0f);
+#endif
     if (!font_body) font_body = io.Fonts->AddFontDefault();
-    font_bold = load("seguisb.ttf", 17.0f);
-    if (!font_bold) font_bold = load("segoeuib.ttf", 17.0f);
     if (!font_bold) font_bold = font_body;
-    font_title = load("seguibl.ttf", 40.0f);
-    if (!font_title) font_title = load("segoeuib.ttf", 40.0f);
     if (!font_title) font_title = font_bold;
     io.FontDefault = font_body;
     ImGui::GetStyle().FontSizeBase = 17.0f;
@@ -1426,7 +1575,12 @@ bool App::ui_capture_event(const SDL_Event& e) {
 void App::ui_frame() {
     int ww = 0, wh = 0;
     SDL_GetWindowSize(win, &ww, &wh);
+#if defined(__ANDROID__)
+    // A phone is held at arm's length: a bigger menu, made for fingers.
+    ui_scale = std::clamp(std::min(ww / 860.0f, wh / 560.0f), 0.7f, 3.2f);
+#else
     ui_scale = std::clamp(std::min(ww / 1000.0f, wh / 680.0f), 0.7f, 2.6f);
+#endif
     if (std::fabs(ui_scale - ui_scale_applied) > 0.01f) {
         apply_theme(ui_scale);
         ui_scale_applied = ui_scale;
@@ -1443,6 +1597,8 @@ void App::ui_frame() {
     refresh_slots();
     if (menu_open || !booted) draw_menu(*this);
     ImDrawList* fg = ImGui::GetForegroundDrawList();
+    touch.layout(float(ww), float(wh), cfg.touch_size);
+    if (booted && !menu_open && touch_visible()) touch.draw(fg, font_bold, cfg.touch_opacity, fast);
     if (booted && !menu_open && cfg.show_fps) {
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.0f FPS%s", fps, fast ? "  >>" : "");

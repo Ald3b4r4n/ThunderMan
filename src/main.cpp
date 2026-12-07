@@ -8,6 +8,9 @@
 #include "core/smpc.h"
 #include "frontend/frontend.h"
 #include "frontend/mapper.h"
+#if defined(__ANDROID__)
+#include <SDL3/SDL_main.h>  // SDL calls main() from its Java activity
+#endif
 #include <algorithm>
 #include <cstdlib>
 #include <chrono>

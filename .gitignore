@@ -6,6 +6,16 @@ out/
 *.ilk
 .vs/
 
+# Android build output, local SDK path and signing keys
+android/.gradle/
+android/local.properties
+android/app/.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+signing.properties
+
 # Never commit game data or disc images
 *.bin
 *.cue

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0 - 2026-12-07
+
+Android version.
+
+- Android APK (arm64, Android 8.0 or newer) built with Gradle from the same code:
+  same menu, options, cheats, save states and maps.
+- Touch controls: D-pad, A B C, X Y Z, L R and Start, plus MENU and fast forward
+  buttons. Fingers can slide between buttons or press two at once. Size and opacity
+  settings; they hide while a controller is in use. Bluetooth/USB controllers work.
+- Built-in disc browser (Android has no desktop file dialog): asks for access to
+  files once, then lists folders and `.cue` files.
+- The Back button opens and closes the menu. Leaving the app pauses the game and
+  keeps a resume point.
+- The menu is larger on phones and pages scroll with a finger.
+- CMake: cross builds take a native `m68kmake` (`TM_M68KMAKE`).
+
 ## 0.6.0 - 2026-12-07
 
 New cheats, a real infinite health cheat, and about twice the emulation speed.

@@ -1,6 +1,6 @@
 # ThunderMan
 
-A native Windows port runtime for the **Sega Saturn release of Rayman (USA, T-17701G)**.
+A native Windows and Android port runtime for the **Sega Saturn release of Rayman (USA, T-17701G)**.
 
 ThunderMan does not contain any game code, graphics, music or other data. You need
 your own copy of the game as a CUE/BIN disc image. At start-up ThunderMan loads the
@@ -29,6 +29,7 @@ Development is tracked in [CHANGELOG.md](CHANGELOG.md).
 | 68EC000 sound CPU (Musashi) + SCSP synthesis, effect DSP, CD-DA mix | done |
 | VDP2 rotation layers, windows | planned |
 | Launcher / in-game menu, input remapping, Xbox controllers, cheats, saves manager | done |
+| Android (arm64): touch controls, Bluetooth/USB controllers, the same menu and options | done (beta) |
 | Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
 | GPU shader filters: xBR, AMD FSR 1 (EASU + RCAS), CRT | done (Vulkan) |
 | Save states (8 slots + automatic resume point), level and world maps | done |
@@ -110,6 +111,22 @@ Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
 
 F11 or Alt+Enter toggles fullscreen.
 
+### Android
+
+1. Install `ThunderMan-x.y.z-android-arm64.apk` (Android 8.0 or newer, 64-bit ARM).
+2. Copy the game's `.cue` and `.bin` files to one folder of the phone's storage.
+3. Open ThunderMan, tap *Choose disc...*, allow access to files when asked (Android
+   shows its "All files access" screen), then pick the `.cue` file.
+4. Play with the on-screen controls (D-pad, A B C, X Y Z, L R, Start; MENU and
+   fast forward at the top) or a Bluetooth/USB controller. The touch controls hide
+   while a controller is used and come back on a touch; size and opacity are on the
+   Controls page. The Back button opens the menu.
+
+Settings, saves, save states and maps are kept in
+`Android/data/io.github.ald3b4r4n.thunderman/files` (removed if the app is
+uninstalled). Leaving the app keeps a resume point, so Android closing it in the
+background loses nothing.
+
 ## Building
 
 Requirements: Visual Studio 2022 or newer (MSVC), CMake 3.24+, Ninja. SDL3, Dear ImGui
@@ -122,6 +139,21 @@ ctest --test-dir build
 ```
 
 `build.ps1` does the same from a plain PowerShell prompt.
+
+Android APK: JDK 17 and the Android SDK with platform 35, build tools 35.0.0,
+NDK 28.2.13676358 and CMake 3.31.6 (`ANDROID_HOME` / `android/local.properties`).
+Build the Windows version first: its `build\m68kmake.exe` generates the 68000
+tables and its downloaded sources are reused. Then:
+
+```
+cd android
+gradlew assembleRelease
+```
+
+The APK lands in `android/app/build/outputs/apk/release`. It is signed with the key
+named in `%USERPROFILE%\.android\thunderman-signing.properties` (`storeFile`,
+`storePassword`, `keyAlias`, `keyPassword`), or with the debug key when that file
+is missing. Keys never go in the repository.
 
 ## Releases
 

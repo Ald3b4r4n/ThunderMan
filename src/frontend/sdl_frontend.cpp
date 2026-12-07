@@ -2,6 +2,9 @@
 #include "frontend/app.h"
 #include "core/path_util.h"
 #include "frontend/upscale.h"
+#if defined(__ANDROID__)
+#include "frontend/android.h"
+#endif
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
@@ -173,6 +176,16 @@ void App::end_session() {
 }
 
 void App::open_disc_dialog() {
+#if defined(__ANDROID__)
+    // No desktop file dialog: the menu shows its own disc browser.
+    browser_open = true;
+    if (browse_dir.empty()) {
+        std::error_code ec;
+        const auto parent = u8_to_path(cfg.disc).parent_path();
+        browse_dir = !cfg.disc.empty() && std::filesystem::is_directory(parent, ec) ? path_to_u8(parent) : android::storage_root();
+    }
+    return;
+#endif
     if (dialog_open) return;
     dialog_open = true;
     static const SDL_DialogFileFilter filters[] = {{"Saturn disc image (CUE)", "cue"}};
@@ -384,6 +397,7 @@ void set_menu(App& app, bool open) {
     if (!app.booted) { app.menu_open = true; return; }
     if (open == app.menu_open) return;
     app.menu_open = open;
+    app.touch.clear();
     if (open) app.page = PAGE_HOME;
     if (app.audio) {
         if (open) SDL_PauseAudioStreamDevice(app.audio);
@@ -391,17 +405,46 @@ void set_menu(App& app, bool open) {
     }
 }
 
+#if defined(__ANDROID__)
+// Android may stop the app at any time once it is in the background. SDL sends
+// this from its event pump on the main thread, between two frames: pause the
+// game and keep a resume point and the settings while we still can.
+bool SDLCALL lifecycle_watch(void* ud, SDL_Event* e) {
+    auto* app = static_cast<App*>(ud);
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_TERMINATING) {
+        app->fast = false;
+        if (app->booted) {
+            set_menu(*app, true);
+            if (app->cfg.auto_state && app->session_frames > 120 && app->s.msh2.enabled) app->save_state_slot(0, true);
+        }
+        app->mapper.flush();
+        app->cfg.save(app->cfg_path);
+    }
+    return true;
+}
+#endif
+
 }  // namespace
 
 // ---------------------------------------------------------------- main loop
 
 int run_sdl(Saturn& s, Options& opt) {
     SDL_SetAppMetadata("ThunderMan", TM_VERSION, "io.github.ald3b4r4n.thunderman");
+#if defined(__ANDROID__)
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");  // Back opens the menu
+    // Settings, saves and maps live in the app's folder of the shared storage
+    // (Android/data/io.github.ald3b4r4n.thunderman/files).
+    opt.base_dir = android::files_dir();
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
     App app(s, opt);
+#if defined(__ANDROID__)
+    SDL_AddEventWatch(lifecycle_watch, &app);
+#endif
     app.base_dir = opt.base_dir;
     app.cfg_path = path_to_u8(u8_to_path(app.base_dir) / "thunderman.ini");
     {
@@ -422,8 +465,12 @@ int run_sdl(Saturn& s, Options& opt) {
     const std::string title = std::string("ThunderMan ") + TM_VERSION;
     app.win = SDL_CreateWindow(title.c_str(), 320 * app.cfg.scale, 224 * app.cfg.scale, SDL_WINDOW_RESIZABLE);
     if (!app.win) { std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
+#if defined(__ANDROID__)
+    SDL_SetWindowFullscreen(app.win, true);  // no status or navigation bar
+#else
     SDL_SetWindowMinimumSize(app.win, 640, 448);
     if (app.cfg.fullscreen) SDL_SetWindowFullscreen(app.win, true);
+#endif
 
     app.ui_init();
     if (!app.create_renderer()) return 1;
@@ -456,6 +503,15 @@ int run_sdl(Saturn& s, Options& opt) {
             ImGui_ImplSDL3_ProcessEvent(&e);
             switch (e.type) {
             case SDL_EVENT_QUIT: app.running = false; break;
+            case SDL_EVENT_FINGER_DOWN:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_CANCELED:
+                app.touch.finger(e.tfinger, e.type, app.booted && !app.menu_open && app.cfg.touch_controls);
+                break;
+            case SDL_EVENT_RENDER_DEVICE_RESET:
+                app.req_renderer = true;  // the GPU device was lost: build the renderer again
+                break;
             case SDL_EVENT_GAMEPAD_ADDED:
                 if (!app.pad) {
                     app.pad = SDL_OpenGamepad(e.gdevice.which);
@@ -475,7 +531,11 @@ int run_sdl(Saturn& s, Options& opt) {
                 break;
             case SDL_EVENT_KEY_DOWN:
                 if (e.key.repeat) break;
-                if (e.key.scancode == SDL_SCANCODE_F11 ||
+                if (e.key.scancode == SDL_SCANCODE_AC_BACK) {  // Android Back button / gesture
+                    if (app.browser_open) app.browser_open = false;
+                    else if (app.booted) set_menu(app, !app.menu_open);
+                    else if (app.page != PAGE_HOME) app.page = PAGE_HOME;
+                } else if (e.key.scancode == SDL_SCANCODE_F11 ||
                     (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))) {
                     app.cfg.fullscreen = !app.cfg.fullscreen;
                     app.req_window_size = true;
@@ -492,6 +552,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 if (int(e.key.scancode) == app.cfg.keys[ACT_FAST_FORWARD]) app.fast = false;
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                app.touch.used = false;  // playing with the controller: hide the touch controls
                 if (int(e.gbutton.button) == app.cfg.pad[ACT_MENU]) set_menu(app, !app.menu_open);
                 else if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = true;
                 else
@@ -506,6 +567,10 @@ int run_sdl(Saturn& s, Options& opt) {
                 break;
             }
         }
+
+        // Touch controls: Menu and fast forward buttons
+        if (app.touch.take_menu()) set_menu(app, true);
+        if (app.touch.take_fast()) app.fast = !app.fast;
 
         // Requests from the UI
         {
@@ -565,7 +630,13 @@ int run_sdl(Saturn& s, Options& opt) {
         const Uint64 frame_t0 = SDL_GetTicksNS();
         if (emulate) {
             app.apply_cheats();
-            s.smpc.pad[0] = read_input(app);
+            u16 pad_bits = read_input(app);
+            if (app.touch_visible()) {
+                pad_bits |= app.touch.buttons();
+                if ((pad_bits & (PAD_LEFT | PAD_RIGHT)) == (PAD_LEFT | PAD_RIGHT)) pad_bits &= ~(PAD_LEFT | PAD_RIGHT);
+                if ((pad_bits & (PAD_UP | PAD_DOWN)) == (PAD_UP | PAD_DOWN)) pad_bits &= ~(PAD_UP | PAD_DOWN);
+            }
+            s.smpc.pad[0] = pad_bits;
             s.run_frame();
             app.session_frames++;
             app.mapper.frame(s, s.frame_count);

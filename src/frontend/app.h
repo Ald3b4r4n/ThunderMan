@@ -5,6 +5,7 @@
 #include "frontend/frontend.h"
 #include "frontend/gpu_filters.h"
 #include "frontend/mapper.h"
+#include "frontend/touch.h"
 #include <SDL3/SDL.h>
 #include <map>
 #include <mutex>
@@ -62,6 +63,12 @@ struct App {
     std::string dialog_result;
     bool dialog_open = false;
     bool dialog_done = false;
+    bool browser_open = false;  // Android: the built-in disc browser
+    std::string browse_dir;
+
+    // Touch controls (Android)
+    TouchControls touch;
+    bool touch_visible() const { return cfg.touch_controls && (touch.used || !pad); }
 
     // Rebinding: action being captured, and for which device
     int capture_action = -1;
