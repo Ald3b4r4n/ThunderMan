@@ -35,6 +35,7 @@ public:
     bool take_fast() { return take(fast_tap_); }
     bool take_save() { return take(save_tap_); }   // quick save to the current slot
     bool take_load() { return take(load_tap_); }   // quick load of the current slot
+    bool take_map() { return take(map_tap_); }     // open the level map
     bool take_haptic() { return take(haptic_); }  // something was just pressed
     bool rewind_held() const;                      // a finger is on the rewind button
     // Outcome of a quick save (`save`) or quick load, shown on its button for a
@@ -74,7 +75,8 @@ private:
     float ww_ = 1, wh_ = 1;
     SDL_FRect picture_{0, 0, 1, 1};
     bool split_ = false;
-    Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{}, save_{}, load_{}, rewind_{};
+    Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{}, save_{}, load_{}, rewind_{}, map_{};
+    bool map_on_ = true;  // map button shown
     bool quick_ = true;  // quick save / load buttons shown
     bool rewind_on_ = true;  // rewind button shown
     Pill l_{}, r_{}, start_{};
@@ -83,7 +85,8 @@ private:
 
     // Input
     std::map<SDL_FingerID, Finger> fingers_;
-    bool menu_tap_ = false, display_tap_ = false, fast_tap_ = false, save_tap_ = false, load_tap_ = false, haptic_ = false;
+    bool menu_tap_ = false, display_tap_ = false, fast_tap_ = false, save_tap_ = false, load_tap_ = false, map_tap_ = false,
+         haptic_ = false;
     u16 held_ = 0, prev_held_ = 0;
 
     // Editor
@@ -94,7 +97,7 @@ private:
 
     // Press animation, 0..1, per pad bit / tap button
     float anim_[16] = {};
-    float anim_tap_[5] = {};  // Menu, display, fast, save, load
+    float anim_tap_[6] = {};  // Menu, display, fast, save, load, map
     float anim_rewind_ = 0;
     float confirm_[2] = {};          // seconds of confirmation left: save, load
     bool confirm_ok_[2] = {true, true};

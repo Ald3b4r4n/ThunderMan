@@ -947,6 +947,8 @@ void touch_settings(App& app) {
         }
         row("Rewind button", "Top right: hold it to go back in time (Settings > Play > Rewind).");
         dirty |= toggle("##trew", &c.touch_rewind);
+        row("Map button", "Top left, after quick load: opens the level map (where the cages are).");
+        dirty |= toggle("##tmap", &c.touch_map);
         row("Layout", "Drag each control to where your thumbs want it.");
         const float bw = (ImGui::GetContentRegionAvail().x - 10 * s) * 0.5f;
         if (ImGui::Button("Edit layout", ImVec2(bw, 0))) {
@@ -1064,7 +1066,8 @@ void page_settings(App& app) {
             if (segmented("rewlen", kLens, 4, &li)) { c.rewind_seconds = kSecs[li]; dirty = true; }
         }
         row("Run-ahead", "One frame less input lag: shows the frame the game would draw next, then rolls back. "
-                         "Each frame then costs about two and a half times as much to run: turn it off if the game slows down.");
+                         "Each frame then costs about two and a half times as much to run; it turns itself off if "
+                         "the device cannot keep up.");
         static const char* const kAhead[] = {"Off", "1 frame"};
         dirty |= segmented("runahead", kAhead, 2, &c.run_ahead);
         row("Vibration on hits", "The phone or the controller shakes when Rayman is hit or loses a life.");
@@ -1532,6 +1535,101 @@ SDL_Texture* make_texture(App& app, std::vector<u32> img, int w, int h, int& out
     return t;
 }
 
+// "far left, top": where a point lies in a map, in words. Without the map's size (a map
+// not drawn yet) it counts screens from the top left corner instead.
+std::string where_in_map(int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) {
+        const int sx = x / 320, sy = y / 224;
+        std::string out = sx == 0 ? "first screen" : "about " + std::to_string(sx) + (sx == 1 ? " screen" : " screens") + " in";
+        out += sy == 0 ? ", near the top" : ", " + std::to_string(sy) + (sy == 1 ? " screen" : " screens") + " down";
+        return out;
+    }
+    const float fx = float(x) / float(w), fy = float(y) / float(h);
+    const char* across = fx < 0.2f ? "far left" : fx < 0.4f ? "left" : fx < 0.6f ? "middle" : fx < 0.8f ? "right" : "far right";
+    const char* up = fy < 0.34f ? "top" : fy < 0.67f ? "half way down" : "bottom";
+    return std::string(across) + ", " + up;
+}
+
+// A small cage: a box with bars, `open` shows it broken (a tick instead)
+void draw_cage_icon(ImDrawList* dl, ImVec2 c, float r, bool open, float alpha) {
+    if (open) {
+        dl->AddCircleFilled(c, r, rgba(40, 150, 90, int(220 * alpha)), 20);
+        const ImVec2 pts[3] = {ImVec2(c.x - r * 0.45f, c.y), ImVec2(c.x - r * 0.1f, c.y + r * 0.38f), ImVec2(c.x + r * 0.5f, c.y - r * 0.38f)};
+        dl->AddPolyline(pts, 3, rgba(235, 255, 240, int(255 * alpha)), std::max(1.5f, r * 0.24f));
+        return;
+    }
+    dl->AddCircleFilled(c, r, rgba(70, 48, 8, int(230 * alpha)), 20);
+    const ImU32 bar = rgba(255, 214, 90, int(255 * alpha));
+    const float w = r * 0.62f, h = r * 0.66f, t = std::max(1.2f, r * 0.13f);
+    dl->AddRect(ImVec2(c.x - w, c.y - h), ImVec2(c.x + w, c.y + h), bar, r * 0.12f, t);
+    for (int i = -1; i <= 1; i++) dl->AddLine(ImVec2(c.x + i * w * 0.5f, c.y - h), ImVec2(c.x + i * w * 0.5f, c.y + h), bar, t * 0.8f);
+}
+
+// The cages of the level shown: freed count, then one chip per cage. A chip opens the
+// map it is in, centred on it.
+void cage_panel(App& app, const LevelMap& m) {
+    const float s = app.ui_scale;
+    CageTracker& ct = app.mapper.cages;
+    const CageLevel* lv = ct.level_of(m.id);
+    if (!lv || lv->cages.empty()) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    // Six cage icons, then the count
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float r = 9 * s;
+    int open = 0;
+    for (size_t i = 0; i < lv->cages.size(); i++) {
+        draw_cage_icon(dl, ImVec2(p.x + r + i * (2 * r + 4 * s), p.y + r), r, lv->cages[i].open, 1.0f);
+        open += lv->cages[i].open;
+    }
+    ImGui::Dummy(ImVec2(lv->cages.size() * (2 * r + 4 * s), 2 * r));
+    ImGui::SameLine(0, 8 * s);
+    char buf[160];
+    if (ct.known) std::snprintf(buf, sizeof(buf), "%s: %d of %d cages opened", lv->name, open, int(lv->cages.size()));
+    else std::snprintf(buf, sizeof(buf), "%s: %d cages", lv->name, int(lv->cages.size()));
+    ImGui::PushFont(app.font_bold, 15.0f);
+    ImGui::TextUnformatted(buf);
+    ImGui::PopFont();
+    if (ct.known && open < int(lv->cages.size())) {
+        ImGui::SameLine(0, 10 * s);
+        muted("%d still to find", int(lv->cages.size()) - open);
+    }
+
+    // One chip per cage, missing ones first
+    std::vector<const Cage*> order;
+    for (const Cage& c : lv->cages) if (!c.open) order.push_back(&c);
+    for (const Cage& c : lv->cages) if (c.open) order.push_back(&c);
+    const float avail = ImGui::GetContentRegionAvail().x;
+    float line_x = 0;
+    for (size_t i = 0; i < order.size(); i++) {
+        const Cage& c = *order[i];
+        int mw = 0, mh = 0;
+        const bool drawn = app.mapper.map_size(c.map, mw, mh);
+        std::string label = "Map " + std::to_string(lv->map_number(c.map)) + ": " + where_in_map(c.x, c.y, mw, mh);
+        if (c.open) label += "  (opened)";
+        ImGui::PushID(int(i));
+        const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
+        const ImVec2 chip(ts.x + 34 * s, ts.y + 10 * s);
+        if (i > 0 && line_x + chip.x <= avail) ImGui::SameLine(0, 6 * s);
+        else line_x = 0;
+        line_x += chip.x + 6 * s;
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("cage", chip) && drawn) {
+            app.view_id = (app.mapper.in_level && app.mapper.level == c.map) ? "" : c.map;
+            app.viewed.id.clear();
+            app.map_focus = true;
+            app.map_focus_x = c.x;
+            app.map_focus_y = c.y;
+        }
+        const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        if (hov && !drawn) ImGui::SetTooltip("This map has not been drawn yet: it is drawn whole the first time you enter it.");
+        dl->AddRectFilled(a, ImVec2(a.x + chip.x, a.y + chip.y), hov && drawn ? kPanelHi : kPanel, chip.y * 0.5f);
+        draw_cage_icon(dl, ImVec2(a.x + 13 * s, a.y + chip.y * 0.5f), 7 * s, c.open, drawn ? 1.0f : 0.5f);
+        dl->AddText(ImVec2(a.x + 26 * s, a.y + 5 * s), c.open ? rgba(150, 200, 170) : drawn ? rgba(255, 226, 140) : rgba(140, 140, 170),
+                    label.c_str());
+        ImGui::PopID();
+    }
+}
+
 void level_map_view(App& app) {
     const float s = app.ui_scale;
     const bool live = app.view_id.empty();
@@ -1555,6 +1653,7 @@ void level_map_view(App& app) {
     }
 
     // Header
+    const bool whole = !m.id.empty() && app.mapper.is_full(m.id);
     ImGui::PushFont(app.font_bold, 18.0f);
     ImGui::TextUnformatted(m.id.empty() ? "Not in a level" : Mapper::level_title(m.id).c_str());
     ImGui::PopFont();
@@ -1563,11 +1662,13 @@ void level_map_view(App& app) {
         if (ImGui::SmallButton("Back to the current level")) app.view_id.clear();
     }
     if (m.empty()) {
-        muted("%s", live ? "The map draws itself as you explore a level. Play for a moment, then open it again."
-                         : "This map has not been explored yet.");
+        muted("%s", live ? "The whole map appears a few seconds after a level starts." : "This map has not been drawn yet.");
         return;
     }
-    muted("Explored area %d x %d pixels  ·  mouse wheel zooms, drag to move, right stick pans", m.x1, m.y1);
+    if (whole) muted("Whole map, %d x %d pixels  ·  mouse wheel or triggers zoom, drag or right stick moves", m.x1, m.y1);
+    else muted("Explored area %d x %d pixels (drawn by an older version: the whole map replaces it next time you enter "
+               "this level)", m.x1, m.y1);
+    cage_panel(app, m);
 
     // Canvas
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -1603,11 +1704,35 @@ void level_map_view(App& app) {
         if (rt > 0.3f) app.map_zoom = std::min(app.map_zoom * 1.03f, 8.0f);
         if (lt > 0.3f) app.map_zoom = std::max(app.map_zoom / 1.03f, fit * 0.5f);
     }
+    if (app.map_focus) {
+        // Centre on a cage picked in the panel, close enough to see it
+        app.map_focus = false;
+        app.map_zoom = std::max(fit, std::min(1.5f, 8.0f));
+        app.map_pan_x = (mw * 0.5f - float(app.map_focus_x)) * app.map_zoom;
+        app.map_pan_y = (mh * 0.5f - float(app.map_focus_y)) * app.map_zoom;
+    }
     const float z = app.map_zoom;
     const ImVec2 o(a.x + size.x * 0.5f + app.map_pan_x - mw * z * 0.5f, a.y + size.y * 0.5f + app.map_pan_y - mh * z * 0.5f);
     dl->PushClipRect(a, ImVec2(a.x + size.x, a.y + size.y), true);
     dl->AddImage(tex_id(app.map_tex), o, ImVec2(o.x + mw * z, o.y + mh * z));
-    if (live && app.mapper.in_level && app.mapper.cam_valid) {
+    if (whole) {
+        // Cages in this map: closed ones pulse
+        if (const CageLevel* lv = app.mapper.cages.level_of(m.id)) {
+            const float pulse = 0.5f + 0.5f * std::sin(float(ImGui::GetTime()) * 5.0f);
+            int n = 0;
+            for (const Cage& c : lv->cages) {
+                n++;
+                if (c.map != m.id) continue;
+                const ImVec2 cp(o.x + c.x * z, o.y + c.y * z);
+                const float r = 11 * s;
+                if (!c.open) dl->AddCircle(cp, r + (3 + 5 * pulse) * s, rgba(255, 210, 63, int(200 - 120 * pulse)), 24, 2.5f * s);
+                draw_cage_icon(dl, cp, r, c.open, 1.0f);
+                if (ImGui::IsMouseHoveringRect(ImVec2(cp.x - r, cp.y - r), ImVec2(cp.x + r, cp.y + r)))
+                    ImGui::SetTooltip("Cage %d of %d%s", n, int(lv->cages.size()), c.open ? " (opened)" : "");
+            }
+        }
+    }
+    if (live && whole && app.mapper.in_level && app.mapper.cam_valid) {
         // Camera frame and a pulsing marker on Rayman
         const Mapper& mp = app.mapper;
         dl->AddRect(ImVec2(o.x + mp.cam_x * z, o.y + mp.cam_y * z),
@@ -1655,11 +1780,28 @@ void world_map_view(App& app) {
     int explored = 0, total = 0;
     for (const Mapper::World& w : Mapper::kWorlds) total += w.maps;
     explored = int(app.map_thumbs.size());
-    muted("%d of %d level maps explored. Pick one to open it.", explored, total);
+    muted("%d of %d level maps drawn (each is drawn whole the first time you enter it). Pick one to open it.", explored, total);
+    CageTracker& ct = app.mapper.cages;
+    if (ct.known && ct.total_cages() > 0) {
+        ImGui::PushFont(app.font_bold, 15.0f);
+        ImGui::Text("Electoon cages opened: %d of %d", ct.total_opened(), ct.total_cages());
+        ImGui::PopFont();
+    }
 
     const float box_w = 128 * s, box_h = 76 * s, gap = 8 * s;
     for (const Mapper::World& w : Mapper::kWorlds) {
         section_title(app, w.name);
+        // The world's levels and their cages
+        if (ct.scanned) {
+            std::string line;
+            for (const CageLevel& lv : ct.levels) {
+                if (std::strcmp(lv.world, w.code) != 0 || lv.cages.empty()) continue;
+                if (!line.empty()) line += "   ·   ";
+                line += lv.name;
+                if (ct.known) line += " " + std::to_string(lv.opened) + "/" + std::to_string(int(lv.cages.size()));
+            }
+            if (!line.empty()) muted("%s", line.c_str());
+        }
         const float avail = ImGui::GetContentRegionAvail().x;
         const int per_row = std::max(1, int((avail + gap) / (box_w + gap)));
         for (int i = 1; i <= w.maps; i++) {
@@ -1690,6 +1832,22 @@ void world_map_view(App& app) {
             std::snprintf(num, sizeof(num), "%d", i);
             dl->AddRectFilled(ImVec2(p.x + 4 * s, p.y + 4 * s), ImVec2(p.x + 26 * s, p.y + 22 * s), rgba(0, 0, 0, 160), 4 * s);
             dl->AddText(ImVec2(p.x + 9 * s, p.y + 5 * s), rgba(230, 234, 248), num);
+            // Cages in this map: opened / there
+            if (const CageLevel* lv = ct.level_of(id)) {
+                int here = 0, open = 0;
+                for (const Cage& c : lv->cages)
+                    if (c.map == id) { here++; open += c.open; }
+                if (here > 0) {
+                    char cb[16];
+                    if (ct.known) std::snprintf(cb, sizeof(cb), "%d/%d", open, here);
+                    else std::snprintf(cb, sizeof(cb), "%d", here);
+                    const ImVec2 cs = ImGui::CalcTextSize(cb);
+                    const ImVec2 b0(p.x + 4 * s, p.y + box_h - 22 * s), b1(b0.x + cs.x + 28 * s, p.y + box_h - 4 * s);
+                    dl->AddRectFilled(b0, b1, rgba(0, 0, 0, 170), 4 * s);
+                    draw_cage_icon(dl, ImVec2(b0.x + 10 * s, (b0.y + b1.y) * 0.5f), 7 * s, ct.known && open == here, 1.0f);
+                    dl->AddText(ImVec2(b0.x + 21 * s, b0.y + 1 * s), ct.known && open == here ? rgba(150, 220, 170) : rgba(255, 226, 140), cb);
+                }
+            }
             if (app.mapper.in_level && app.mapper.level == id) {
                 dl->AddRect(p, ImVec2(p.x + box_w, p.y + box_h), kAccentU, 6 * s, 2.5f * s);
                 dl->AddText(ImVec2(p.x + box_w - 62 * s, p.y + box_h - 20 * s), kAccentU, "you are here");
@@ -1700,6 +1858,11 @@ void world_map_view(App& app) {
 }
 
 void page_map(App& app) {
+    if (app.booted) {
+        app.mapper.try_full(app.s);
+        app.mapper.cages.scan(app.s.disc);
+        app.mapper.cages.update(app.s);
+    }
     static int tab = 0;
     static const char* const kTabs[] = {"Level map", "World map"};
     if (!app.view_id.empty()) tab = 0;

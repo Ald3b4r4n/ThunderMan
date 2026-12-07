@@ -1,6 +1,7 @@
 // ThunderMan - VDP2 compositing unit tests: windows and mosaic on a bitmap layer
 #include "core/saturn.h"
 #include <memory>
+#include <vector>
 
 using namespace thunder;
 
@@ -104,6 +105,52 @@ int main() {
     CHECK_EQ("mosaic block start", px(v, 8, 3), kBlue);
     CHECK_EQ("mosaic inside block", px(v, 11, 3), kBlue);
     CHECK_EQ("mosaic block before", px(v, 7, 3), kRed);
+
+    // Single patterns (the frontend's whole-level map): a cell layer set up like Rayman's
+    // NBG0 (16x16 patterns, 256 colours, 2-word pattern names) drawn pattern by pattern
+    // must equal the layer as the VDP2 draws it.
+    {
+        v.reset();
+        v.reg_write(0x00, 0x8000);
+        v.reg_write(0x0E, 0x1000);       // RAMCTL: CRAM mode 1
+        v.reg_write(0x20, 0x0001);
+        v.reg_write(0x28, 0x0011);       // NBG0: 16x16 patterns, 256 colours
+        v.reg_write(0x30, 0x0000);       // 2-word pattern names
+        v.reg_write(0x3C, 0x0001);       // map offset 1
+        v.reg_write(0x40, 0x3F3F);
+        v.reg_write(0x42, 0x3F3F);
+        v.reg_write(0xF8, 0x0004);
+        v.reg_write(0x70, 37);           // scroll 37, 290
+        v.reg_write(0x74, 290);
+        u8* vram = v.vram();
+        u32 seed = 12345;
+        auto rnd = [&] { seed = seed * 1103515245u + 12345u; return seed >> 16; };
+        for (u32 a = 0x40000; a < 0x7F000; a++) vram[a] = u8(rnd() % 7 == 0 ? 0 : rnd());
+        for (u32 i = 0; i < 32 * 32; i++) {
+            const u32 a = 0x7F000 + i * 4;
+            const u16 w0 = u16(0x40 + (rnd() % 3) * 0x10 | ((rnd() & 1) ? 0x4000 : 0));
+            const u16 w1 = u16(0x2000 + (rnd() % 0x300) * 8);
+            vram[a] = u8(w0 >> 8); vram[a + 1] = u8(w0); vram[a + 2] = u8(w1 >> 8); vram[a + 3] = u8(w1);
+        }
+        u8* cram = v.cram();
+        for (u32 i = 0; i < 0x1000; i++) cram[i] = u8(rnd());
+        v.begin_frame();
+        std::vector<u32> layer;
+        v.render_layer(0, layer);
+        u32 diff = 0;
+        u32 tile[16 * 16];
+        for (int y = 0; y < v.frame_h; y++)
+            for (int x = 0; x < v.frame_w; x++) {
+                Vdp2::PatternName pn;
+                const int lx = 37 + x, ly = 290 + y;
+                const int psz = v.pattern_at(0, lx, ly, pn);
+                v.draw_pattern(0, pn, tile, 16);
+                const u32 got = psz == 16 ? tile[(ly & 15) * 16 + (lx & 15)] : 1;
+                diff += got != layer[size_t(y) * v.frame_w + x];
+            }
+        CHECK_EQ("patterns drawn one by one match the layer", diff, 0);
+        CHECK_EQ("16x16 256-colour pattern units", v.pattern_units(0), 8);
+    }
 
     std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;

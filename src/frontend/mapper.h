@@ -1,13 +1,17 @@
 // ThunderMan - automatic level maps
 //
-// While Rayman plays a level, the level's own background layer (VDP2 NBG0, the
-// tiles Rayman walks on) is copied into a large canvas at the camera position,
-// so the map fills in as the player explores. The world map is the set of all
-// level maps, grouped by world. Maps are kept as PNG files in saves/maps.
+// When Rayman enters a level map, the whole map is drawn at once from the game's own
+// block map (every 16x16 block of the level) with the tiles the VDP2 already holds
+// for it, so the map is complete before the player explores it. If that ever fails
+// the older way takes over: the level's background layer (VDP2 NBG0) is copied into
+// a large canvas at the camera position as the player explores. The world map is the
+// set of all level maps, grouped by world. Maps are kept as PNG files in saves/maps.
 #pragma once
 #include "core/common.h"
+#include "frontend/cages.h"
 #include <SDL3/SDL.h>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +49,14 @@ struct Mapper {
     int cam_x = 0, cam_y = 0;
     bool cam_valid = false;
     int ray_x = 0, ray_y = 0;        // centre of Rayman
+    bool full = false;               // the current map was drawn whole from the level data
+
+    // Electoon cages: positions from the disc, progress from the game
+    CageTracker cages;
+    // Maps drawn whole are in level coordinates (cage markers line up with them).
+    // Maps saved by older versions were explored and drawn at a camera estimate.
+    bool is_full(const std::string& id);
+    bool map_size(const std::string& id, int& w, int& h);  // a whole map's size, if drawn
 
     // Called once per emulated frame.
     void frame(Saturn& s, u64 frame_no);
@@ -52,6 +64,9 @@ struct Mapper {
     void flush();
     void reset();  // new boot / state load: forget the camera, keep maps on disk
     void set_level(const std::string& id);
+    // Try to draw the whole map now (the map page calls it when it opens on a level
+    // whose map is not drawn yet). Checked against the screen, so it is safe any time.
+    void try_full(Saturn& s);
     std::string png_path(const std::string& id) const;
 
     // World map metadata
@@ -60,6 +75,15 @@ struct Mapper {
     static std::string level_title(const std::string& id);  // "The Dream Forest - map 1"
 
 private:
+    bool build_full(Saturn& s);
+    void load_full_list();
+    void save_full_list();
+    std::map<std::string, std::pair<int, int>> full_maps_;  // id -> size
+    bool full_list_loaded_ = false;
+    bool had_png_ = false;           // the map had a PNG when the level started
+    u64 next_try_ = 0;
+    u64 ui_try_frame_ = ~0ull;
+    int tries_ = 0;
     u32 last_fad_ = 0;
     u64 last_read_frame_ = 0;
     std::vector<u32> layer_;

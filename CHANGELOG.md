@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.1.0 - 2026-12-07
+
+Whole level maps, an Electoon cage tracker, a map button on the touch controls.
+
+- The level map is complete from the start: a moment after a level map begins, the
+  whole map is drawn at once from the game's own block map, with the tiles the
+  video chip already holds for it, and checked against the screen. Maps saved by
+  older versions (drawn as you explored) are replaced the next time you enter them.
+- Electoon cages: the map page shows the six cages of the level being played, how
+  many are opened and one chip per cage with the map of the level it is in and
+  where in it ("Map 3: right, top"). A tap on a chip opens that map centred on the
+  cage. On the map, closed cages pulse in yellow and opened ones have a green tick.
+  The world map shows the total (out of 102), each level's count and, on every map
+  thumbnail, the cages in that map. Positions come from the disc's level files and
+  progress from the game's memory, so the count follows the game, saves included.
+- The camera frame and Rayman's marker on the map now use the game's own camera and
+  Rayman's position, so they sit exactly where they are on screen.
+- Touch controls: a MAP button after quick load opens the map (Settings > Touch
+  controls > Map button turns it off; the layout editor moves it).
+- Run-ahead turns itself off, with a message, when most frames of a few seconds
+  take longer than a frame to run: on a slow phone it would slow the game down.
+- CI: the build workflow can be run again by hand for a tag (it creates the release,
+  or replaces its Windows zip), uses the Node 24 versions of its actions and sets
+  up the MSVC tools itself.
+- VDP2: single patterns of a cell layer can be looked up and drawn on their own
+  (for the whole-level map), with a unit test against the layer renderer.
+
 ## 1.0.1 - 2026-12-07
 
 Clear feedback from the quick save and quick load buttons.

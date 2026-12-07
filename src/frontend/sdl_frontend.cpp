@@ -793,6 +793,7 @@ int run_sdl(Saturn& s, Options& opt) {
         // Touch controls: Menu, display mode and fast forward buttons, vibration
         if (app.touch.take_menu()) set_menu(app, true);
         if (app.touch.take_fast()) app.fast = !app.fast;
+        if (app.touch.take_map() && app.booted) hotkey(app, ACT_MAP);
         // Quick save / load buttons: the button shows how it went, and the phone confirms it
         for (const bool save : {true, false}) {
             if (!(save ? app.touch.take_save() : app.touch.take_load()) || !app.booted) continue;
@@ -1009,6 +1010,27 @@ int run_sdl(Saturn& s, Options& opt) {
         if (loop_no == exit_at) app.running = false;
         const Uint64 draw_t1 = SDL_GetTicksNS();
         SDL_RenderPresent(app.ren);
+
+        // Run-ahead runs each frame about two and a half times. On a device that cannot
+        // do that in time the game would run slow: when most frames of the last four
+        // seconds took longer than a frame to emulate and draw, turn it off and say so.
+        {
+            static int ra_loops = 0, ra_slow = 0;
+            if (emulate && !app.fast && !app.rewinding && app.cfg.run_ahead > 0 && app.session_frames > 180) {
+                ra_loops++;
+                if (draw_t1 - frame_t0 > kFrameNs * 92 / 100) ra_slow++;
+                if (ra_loops >= 240) {
+                    if (ra_slow * 2 >= ra_loops || std::getenv("TM_RUNAHEAD_SLOW")) {
+                        app.cfg.run_ahead = 0;
+                        app.cfg.save(app.cfg_path);
+                        app.show_toast("Run-ahead turned off: this device is too slow for it", 4.0);
+                    }
+                    ra_loops = ra_slow = 0;
+                }
+            } else {
+                ra_loops = ra_slow = 0;
+            }
+        }
 
         // Pacing and statistics
         Uint64 now = SDL_GetTicksNS();

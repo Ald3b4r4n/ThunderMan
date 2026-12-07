@@ -42,7 +42,7 @@ int pad_from_string(const std::string& s) {
 }  // namespace
 
 const char* touch_element_key(int e) {
-    static const char* const k[TE_COUNT] = {"dpad", "actions", "l", "r", "start", "menu", "display", "fast", "save", "load", "rewind"};
+    static const char* const k[TE_COUNT] = {"dpad", "actions", "l", "r", "start", "menu", "display", "fast", "save", "load", "rewind", "map"};
     return e >= 0 && e < TE_COUNT ? k[e] : "?";
 }
 
@@ -142,6 +142,7 @@ void Config::load(const std::string& path) {
     get_i("touch_size_actions", touch_size_actions, 60, 160);
     get_i("touch_size_small", touch_size_small, 60, 160);
     get_b("touch_rewind", touch_rewind);
+    get_b("touch_map", touch_map);
     get_b("rewind", rewind);
     get_i("rewind_seconds", rewind_seconds, 5, 120);
     get_i("run_ahead", run_ahead, 0, 1);
@@ -209,7 +210,7 @@ void Config::save(const std::string& path) const {
     f << "touch_controls=" << touch_controls << "\ntouch_autohide=" << touch_autohide << "\ntouch_size=" << touch_size
       << "\ntouch_opacity=" << touch_opacity << "\ntouch_glow=" << touch_glow << "\ntouch_vpos=" << touch_vpos
       << "\ntouch_haptics=" << touch_haptics << "\ntouch_mode=" << touch_mode
-      << "\ntouch_quick_states=" << touch_quick_states << "\ntouch_rewind=" << touch_rewind
+      << "\ntouch_quick_states=" << touch_quick_states << "\ntouch_rewind=" << touch_rewind << "\ntouch_map=" << touch_map
       << "\ntouch_size_dpad=" << touch_size_dpad << "\ntouch_size_actions=" << touch_size_actions
       << "\ntouch_size_small=" << touch_size_small << "\n";
     f << "rewind=" << rewind << "\nrewind_seconds=" << rewind_seconds << "\nrun_ahead=" << run_ahead

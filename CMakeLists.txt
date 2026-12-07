@@ -132,6 +132,7 @@ if(TM_WITH_SDL)
     src/frontend/ui.cpp
     src/frontend/gpu_filters.cpp
     src/frontend/mapper.cpp
+    src/frontend/cages.cpp
     src/frontend/states.cpp
     src/frontend/touch.cpp src/frontend/touch_menu.cpp)
   target_compile_definitions(ThunderMan PRIVATE TM_WITH_SDL=1)

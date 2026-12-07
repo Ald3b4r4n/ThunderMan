@@ -476,6 +476,139 @@ bool Vdp2::Windows::area(u8 ctl, int x, u8 sprite_win) const {
     return acc;
 }
 
+// ---------------------------------------------------------------- single patterns
+
+namespace {
+struct CellCfg {
+    bool chsz = false, bmen = false;
+    int chcn = 0;
+};
+}  // namespace
+
+static CellCfg cell_cfg(const u16* regs, int n) {
+    auto reg = [&](u32 off) { return regs[(off & 0x1FE) >> 1]; };
+    CellCfg c;
+    const u16 chctla = reg(0x28), chctlb = reg(0x2A);
+    switch (n) {
+    case 0: c.chsz = chctla & 1; c.bmen = chctla & 2; c.chcn = (chctla >> 4) & 7; break;
+    case 1: c.chsz = (chctla >> 8) & 1; c.bmen = (chctla >> 9) & 1; c.chcn = (chctla >> 12) & 3; break;
+    case 2: c.chsz = chctlb & 1; c.chcn = (chctlb >> 1) & 1; break;
+    default: c.chsz = (chctlb >> 4) & 1; c.chcn = (chctlb >> 5) & 1; break;
+    }
+    return c;
+}
+
+int Vdp2::pattern_units(int n) const {
+    const CellCfg c = cell_cfg(regs_, n & 3);
+    const int cell_bytes = c.chcn == 0 ? 32 : c.chcn == 1 ? 64 : c.chcn <= 3 ? 128 : 256;
+    return (c.chsz ? 4 : 1) * cell_bytes / 0x20;
+}
+
+int Vdp2::pattern_at(int n, int px, int py, PatternName& out) const {
+    n &= 3;
+    const CellCfg c = cell_cfg(regs_, n);
+    if (c.bmen) return 0;
+    // Same addressing as draw_nbg's cell mode
+    const u16 pncn = reg(0x30 + n * 2);
+    const bool pn1 = (pncn & 0x8000) != 0;
+    const bool cnsm = (pncn & 0x4000) != 0;
+    const int pnd_size = pn1 ? 2 : 4;
+    const int psz = c.chsz ? 16 : 8;
+    const int ppr = 512 / psz;
+    const u32 page_bytes = u32(pnd_size) * u32(ppr) * u32(ppr);
+    const int plsz = (reg(0x3A) >> (n * 2)) & 3;
+    const int plane_w = (plsz & 1) ? 1024 : 512, plane_h = (plsz & 2) ? 1024 : 512;
+    const int map_w = plane_w * 2, map_h = plane_h * 2;
+    const int mapofs = (reg(0x3C) >> (n * 4)) & 7;
+    const u16 mpab = reg(0x40 + n * 4), mpcd = reg(0x42 + n * 4);
+    const u32 planes[4] = {u32(mpab & 0x3F), u32((mpab >> 8) & 0x3F), u32(mpcd & 0x3F), u32((mpcd >> 8) & 0x3F)};
+    const u32 plane_mask = plsz == 3 ? ~3u : plsz == 1 ? ~1u : ~0u;
+    px &= map_w - 1;
+    py &= map_h - 1;
+    const int pidx = (py / plane_h) * 2 + px / plane_w;
+    const u32 plane_num = ((u32(mapofs) << 6) | planes[pidx]) & plane_mask;
+    const int lx = px & (plane_w - 1), ly = py & (plane_h - 1);
+    const u32 page_idx = u32(ly >> 9) * u32(plane_w >> 9) + u32(lx >> 9);
+    const u32 page_addr = plane_num * page_bytes + page_idx * page_bytes;
+    const int ox = lx & 511, oy = ly & 511;
+    const u32 pn_addr = (page_addr + (u32((oy / psz) * ppr) + u32(ox / psz)) * u32(pnd_size)) & 0x7FFFF;
+    out = PatternName{};
+    if (!pn1) {
+        const u16 w0 = load_be16(&vram_[pn_addr]);
+        const u16 w1 = load_be16(&vram_[(pn_addr + 2) & 0x7FFFF]);
+        out.vf = w0 & 0x8000;
+        out.hf = w0 & 0x4000;
+        out.palette = w0 & 0x7F;
+        out.charnum = w1 & 0x7FFF;
+    } else {
+        const u16 pn = load_be16(&vram_[pn_addr]);
+        if (c.chcn == 0) out.palette = ((pn >> 12) & 0xF) | (u32((pncn >> 5) & 7) << 4);
+        else out.palette = u32((pn >> 12) & 7) << 4;
+        if (!cnsm) {
+            out.vf = pn & 0x800;
+            out.hf = pn & 0x400;
+            if (!c.chsz) out.charnum = (u32(pncn & 0x1F) << 10) | (pn & 0x3FF);
+            else out.charnum = (u32(pncn & 0x1C) << 10) | (u32(pn & 0x3FF) << 2) | (pncn & 3);
+        } else {
+            if (!c.chsz) out.charnum = (u32(pncn & 0x1C) << 10) | (pn & 0xFFF);
+            else out.charnum = (u32(pncn & 0x10) << 10) | (u32(pn & 0xFFF) << 2) | (pncn & 3);
+        }
+    }
+    return psz;
+}
+
+void Vdp2::draw_pattern(int n, const PatternName& pn, u32* out, int stride) const {
+    n &= 3;
+    const CellCfg c = cell_cfg(regs_, n);
+    const int psz = c.chsz ? 16 : 8;
+    const bool tp_off = (reg(0x20) >> (8 + n)) & 1;
+    const u32 cram_off = u32((reg(0xE4) >> (n * 4)) & 7) << 8;
+    const int cell_shift = c.chcn == 0 ? 5 : c.chcn == 1 ? 6 : c.chcn <= 3 ? 7 : 8;
+    for (int y = 0; y < psz; y++)
+        for (int x = 0; x < psz; x++) {
+            int dx = pn.hf ? psz - 1 - x : x, dy = pn.vf ? psz - 1 - y : y;
+            u32 cell = 0;
+            if (c.chsz) { cell = u32((dy >> 3) * 2 + (dx >> 3)); dx &= 7; dy &= 7; }
+            const u32 caddr = pn.charnum * 0x20 + (cell << cell_shift);
+            u32 rgb = 0;
+            bool opaque;
+            switch (c.chcn) {
+            case 0: {
+                const u8 b = vram_[(caddr + u32(dy * 4 + dx / 2)) & 0x7FFFF];
+                const u8 p = (dx & 1) ? (b & 0xF) : (b >> 4);
+                opaque = p || tp_off;
+                rgb = cram_color(cram_off + pn.palette * 16 + p);
+                break;
+            }
+            case 1: {
+                const u8 p = vram_[(caddr + u32(dy * 8 + dx)) & 0x7FFFF];
+                opaque = p || tp_off;
+                rgb = cram_color(cram_off + ((pn.palette & 0x70) << 4) + p);
+                break;
+            }
+            case 2: {
+                const u16 p = load_be16(&vram_[(caddr + u32(dy * 8 + dx) * 2) & 0x7FFFE]) & 0x7FF;
+                opaque = p || tp_off;
+                rgb = cram_color(cram_off + p);
+                break;
+            }
+            case 3: {
+                const u16 p = load_be16(&vram_[(caddr + u32(dy * 8 + dx) * 2) & 0x7FFFE]);
+                opaque = (p & 0x8000) || tp_off;
+                rgb = rgb555(p);
+                break;
+            }
+            default: {
+                const u32 p = load_be32(&vram_[(caddr + u32(dy * 8 + dx) * 4) & 0x7FFFC]);
+                opaque = (p & 0x80000000u) || tp_off;
+                rgb = p & 0xFFFFFF;
+                break;
+            }
+            }
+            out[size_t(y) * stride + x] = opaque ? (rgb | 0xFF000000u) : 0;
+        }
+}
+
 void Vdp2::render_layer(int n, std::vector<u32>& out) {
     const int W = frame_w, H = frame_h;
     out.assign(size_t(W) * H, 0);

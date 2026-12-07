@@ -5,28 +5,34 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <unordered_map>
 
 namespace thunder {
 
 namespace {
 
-// Rayman (USA) work RAM: Rayman's sprite position in level pixels.
-constexpr u32 kRayX = 0x060A6D4C;
-constexpr u32 kRayY = 0x060A6D4E;
-// From the sprite position to the middle of Rayman's body on screen.
-constexpr int kRayCentreX = 83, kRayCentreY = -188;
-// Where the camera sits relative to that point on average (the game keeps
-// Rayman a little left of centre and above the middle).
-constexpr int kCamFromCentreX = -100, kCamFromCentreY = -150;
-// NBG0 is a 512x512 plane: its scroll registers hold the camera modulo 512.
+// Rayman (USA) work RAM
+constexpr u32 kRayObj = 0x060A6D30;     // Rayman's object: position at +0x1C/+0x1E,
+constexpr u32 kRayX = kRayObj + 0x1C;   // sprite box centre at +0x52, feet at +0x53
+constexpr u32 kRayY = kRayObj + 0x1E;
+constexpr int kRayHalfHeight = 24;
+constexpr u32 kXMap = 0x060A544A;       // camera, level pixels
+constexpr u32 kYMap = 0x060A5444;
+constexpr u32 kMapData = 0x060A89B0;    // block map: width, height (s16), count (s32), pointer
+constexpr u32 kTilePalette = 0x060A85A0;  // one byte per tile: which colour bank it uses
+constexpr int kBlock = 16;
+constexpr int kMaxTries = 8;
+// NBG0 is a 512x512 plane
 constexpr int kPlane = 512;
 // Frames to wait after the last disc file read before copying the layer.
 constexpr u64 kSettleFrames = 120;
 
-int unwrap(int reg, int estimate) {
-    const int k = int(std::lround(double(estimate - reg) / kPlane));
-    return reg + k * kPlane;
+bool in_work_ram(u32 a, u32 len) {
+    a &= 0x07FFFFFF;
+    return (a >= 0x06000000 && a + len <= 0x06100000) || (a >= 0x00200000 && a + len <= 0x00300000);
 }
 
 }  // namespace
@@ -137,6 +143,152 @@ void Mapper::flush() {
     if (!map.id.empty() && !map.empty() && map.version != map.saved_version) map.save_png(png_path(map.id));
 }
 
+bool Mapper::is_full(const std::string& id) {
+    load_full_list();
+    return full_maps_.count(id) != 0;
+}
+
+bool Mapper::map_size(const std::string& id, int& w, int& h) {
+    load_full_list();
+    auto it = full_maps_.find(id);
+    if (it == full_maps_.end() || it->second.first <= 0) return false;
+    w = it->second.first;
+    h = it->second.second;
+    return true;
+}
+
+void Mapper::load_full_list() {
+    if (full_list_loaded_ || dir.empty()) return;
+    full_list_loaded_ = true;
+    std::ifstream in(u8_to_path(dir) / "full_maps.txt");
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.size() < 5 || line[0] == '#') continue;
+        int w = 0, h = 0;
+        std::sscanf(line.c_str() + 5, "%d %d", &w, &h);
+        full_maps_[line.substr(0, 5)] = {w, h};
+    }
+}
+
+void Mapper::save_full_list() {
+    std::error_code ec;
+    std::filesystem::create_directories(u8_to_path(dir), ec);
+    std::ofstream out(u8_to_path(dir) / "full_maps.txt");
+    out << "# Level maps drawn whole from the level data (the others were explored)\n";
+    for (const auto& [id, size] : full_maps_) out << id << " " << size.first << " " << size.second << "\n";
+}
+
+// The whole map from the game's block map. Each block is a tile number; the VDP2 holds
+// every tile of the level as a pattern, at a fixed distance from the tile number, in the
+// colour bank the game's tile table gives. That distance and the banks are measured on
+// the blocks on screen right now, and the result has to match the screen.
+bool Mapper::build_full(Saturn& s) {
+    Vdp2& v = s.vdp2;
+    const int w = s16(s.bus.read16(kMapData)), h = s16(s.bus.read16(kMapData + 2));
+    const u32 count = s.bus.read32(kMapData + 4), ptr = s.bus.read32(kMapData + 8) & 0x07FFFFFF;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || count != u32(w) * u32(h) || !in_work_ram(ptr, count * 4)) return false;
+    auto tile = [&](int bx, int by) -> u32 { return s.bus.read16(ptr + (u32(by) * u32(w) + u32(bx)) * 4) & 0x7FF; };
+
+    const int sx = v.scroll_x(0), sy = v.scroll_y(0);
+    const int fw = v.frame_w, fh = v.frame_h;
+    const int units = v.pattern_units(0);
+    std::unordered_map<int, int> base_votes;
+    std::map<std::pair<int, u32>, int> bank_votes;  // (tile table value, palette) -> votes
+    struct Sample { u32 t; Vdp2::PatternName pn; };
+    std::vector<Sample> samples;
+    for (int by = std::max(0, cam_y / kBlock); by <= std::min(h - 1, (cam_y + fh) / kBlock); by++)
+        for (int bx = std::max(0, cam_x / kBlock); bx <= std::min(w - 1, (cam_x + fw) / kBlock); bx++) {
+            const int x = bx * kBlock + kBlock / 2 - cam_x, y = by * kBlock + kBlock / 2 - cam_y;
+            if (x < 0 || y < 0 || x >= fw || y >= fh) continue;
+            Vdp2::PatternName pn;
+            if (v.pattern_at(0, sx + x, sy + y, pn) != kBlock) return false;
+            const u32 t = tile(bx, by);
+            samples.push_back({t, pn});
+            base_votes[int(pn.charnum) - int(t) * units]++;
+        }
+    if (samples.size() < 20) return false;
+    int base = 0, best = 0;
+    for (const auto& [b, n] : base_votes)
+        if (n > best) { best = n; base = b; }
+    if (best * 10 < int(samples.size()) * 7) return false;
+    for (const Sample& sm : samples)
+        if (int(sm.pn.charnum) - int(sm.t) * units == base)
+            bank_votes[{s.bus.read8(kTilePalette + sm.t), sm.pn.palette}]++;
+    std::map<int, std::pair<u32, int>> bank;  // tile table value -> palette, votes
+    for (const auto& [k, n] : bank_votes)
+        if (n > bank[k.first].second) bank[k.first] = {k.second, n};
+    if (bank.empty()) return false;
+    auto palette_of = [&](int tv) -> u32 {
+        auto it = bank.find(tv);
+        if (it != bank.end()) return it->second.first;
+        // Not on screen: the banks seen go down by one for each step of the table value
+        const auto& [k, p] = *bank.begin();
+        return u32(std::clamp(int(p.first) - (tv - k) * 0x10, 0, 0x7F));
+    };
+
+    // Every tile once
+    std::unordered_map<u32, std::vector<u32>> tiles;
+    auto pixels = [&](u32 t) -> const std::vector<u32>& {
+        auto it = tiles.find(t);
+        if (it != tiles.end()) return it->second;
+        std::vector<u32>& px = tiles[t];
+        px.resize(kBlock * kBlock);
+        Vdp2::PatternName pn;
+        pn.charnum = u32(base + int(t) * units) & 0x7FFF;
+        pn.palette = palette_of(s.bus.read8(kTilePalette + t));
+        v.draw_pattern(0, pn, px.data(), kBlock);
+        return px;
+    };
+
+    // Check against the layer on screen before keeping it
+    std::vector<u32> screen;
+    v.render_layer(0, screen);
+    auto at = [&](int x, int y) -> u32 {
+        if (x < 0 || y < 0 || x >= w * kBlock || y >= h * kBlock) return 0;
+        return pixels(tile(x / kBlock, y / kBlock))[size_t(y % kBlock) * kBlock + x % kBlock];
+    };
+    bool ok = false;
+    for (int dy = -4; dy <= 4 && !ok; dy++)
+        for (int dx = -4; dx <= 4 && !ok; dx++) {
+            size_t n = 0, same = 0;
+            for (int y = 12; y < fh - 12; y += 6)
+                for (int x = 12; x < fw - 12; x += 6) {
+                    const u32 p = screen[size_t(y) * fw + x];
+                    if (!(p >> 24)) continue;
+                    n++;
+                    if (((p ^ at(cam_x + x + dx, cam_y + y + dy)) & 0xFFFFFF) == 0) same++;
+                }
+            ok = n >= 40 && same * 10 >= n * 8;
+        }
+    if (!ok) return false;
+
+    map.clear();
+    std::vector<u32> strip(size_t(w) * kBlock * kBlock);
+    for (int by = 0; by < h; by++) {
+        for (int bx = 0; bx < w; bx++) {
+            const std::vector<u32>& px = pixels(tile(bx, by));
+            for (int y = 0; y < kBlock; y++)
+                std::memcpy(&strip[size_t(y) * w * kBlock + size_t(bx) * kBlock], &px[size_t(y) * kBlock], kBlock * 4);
+        }
+        map.paint(0, by * kBlock, strip.data(), w * kBlock, kBlock);
+    }
+    // The map's size is the level's, even where its edges are empty
+    map.x0 = map.y0 = 0;
+    map.x1 = w * kBlock;
+    map.y1 = h * kBlock;
+    map.version++;
+    load_full_list();
+    full_maps_[map.id] = {map.x1, map.y1};
+    save_full_list();
+    return true;
+}
+
+void Mapper::try_full(Saturn& s) {
+    if (full || !in_level || !cam_valid || s.frame_count == ui_try_frame_) return;
+    ui_try_frame_ = s.frame_count;
+    if (s.vdp2.display_on() && s.vdp2.layer_on(0) && build_full(s)) full = true;
+}
+
 void Mapper::reset() {
     flush();
     last_fad_ = 0;
@@ -151,9 +303,13 @@ void Mapper::set_level(const std::string& id) {
     map.clear();
     map.id = id;
     map.saved_version = map.version;
+    had_png_ = false;
+    full = false;
+    tries_ = 0;
+    next_try_ = 0;
     if (!id.empty()) {
         std::error_code ec;
-        if (std::filesystem::exists(u8_to_path(png_path(id)), ec)) map.load_png(png_path(id));
+        if (std::filesystem::exists(u8_to_path(png_path(id)), ec)) had_png_ = map.load_png(png_path(id));
     }
     level = id;
 }
@@ -185,15 +341,27 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
     }
     if (!in_level || !s.vdp2.display_on() || !s.vdp2.layer_on(0)) return;
 
-    const int rx = s16(s.bus.read16(kRayX)), ry = s16(s.bus.read16(kRayY));
-    ray_x = rx + kRayCentreX;
-    ray_y = ry + kRayCentreY;
-    cam_x = unwrap(s.vdp2.scroll_x(0) % kPlane, ray_x + kCamFromCentreX);
-    cam_y = unwrap(s.vdp2.scroll_y(0) % kPlane, ray_y + kCamFromCentreY);
+    // Rayman and the camera, from the game's own variables
+    ray_x = s16(s.bus.read16(kRayX)) + s.bus.read8(kRayObj + 0x52);
+    ray_y = s16(s.bus.read16(kRayY)) + s.bus.read8(kRayObj + 0x53) - kRayHalfHeight;
+    cam_x = s16(s.bus.read16(kXMap));
+    cam_y = s16(s.bus.read16(kYMap));
     cam_valid = true;
 
+    // The whole map at once. Each try is checked against the screen, so it can start
+    // while the level still loads; only failures after that count.
+    if (full) return;
+    const bool settled = frame_no - last_read_frame_ >= kSettleFrames;
+    if (frame_no >= next_try_) {
+        next_try_ = frame_no + 20;
+        if (build_full(s)) { full = true; return; }
+        if (settled) tries_++;
+    }
     // While the game still loads files the layer holds half-written tiles.
-    if (frame_no - last_read_frame_ < kSettleFrames) return;
+    if (!settled || tries_ < kMaxTries) return;
+    // It did not work: draw what the player sees instead, unless an older explored map
+    // is there (it was drawn at a camera estimate and would not line up).
+    if (had_png_ && !is_full(map.id)) return;
 
     // The picture on screen was drawn with the scroll of the frame before.
     const int sx = s.vdp2.scroll_x(0), sy = s.vdp2.scroll_y(0);

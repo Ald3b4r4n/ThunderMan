@@ -192,6 +192,11 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
     x = mx + ru * 5.4f; y = top;
     anchor(TE_LOAD, x, y);
     load_ = {x, y, ru};
+    // Level map, after them
+    map_on_ = c.touch_map;
+    x = mx + ru * (quick_ ? 8.1f : 2.7f); y = top;
+    anchor(TE_MAP, x, y);
+    map_ = {x, y, ru};
     // Rewind (hold), left of the display button
     rewind_on_ = c.touch_rewind && c.rewind;
     x = fx - ru * 5.4f; y = top;
@@ -249,10 +254,11 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
         return;
     }
     // Taps
-    bool* const taps[5] = {&menu_tap_, &display_tap_, &fast_tap_, &save_tap_, &load_tap_};
-    const Circle* const tc[5] = {&menu_, &display_, &fast_, &save_, &load_};
-    for (int i = 0; i < (quick_ ? 5 : 3); i++)
-        if (in_circle(*tc[i], x, y, 1.35f)) {
+    bool* const taps[6] = {&menu_tap_, &display_tap_, &fast_tap_, &save_tap_, &load_tap_, &map_tap_};
+    const Circle* const tc[6] = {&menu_, &display_, &fast_, &save_, &load_, &map_};
+    const bool shown[6] = {true, true, true, quick_, quick_, map_on_};
+    for (int i = 0; i < 6; i++)
+        if (shown[i] && in_circle(*tc[i], x, y, 1.35f)) {
             *taps[i] = true;
             haptic_ = true;
             anim_tap_[i] = 1.0f;
@@ -314,6 +320,7 @@ int TouchHud::element_at(float x, float y) const {
     if (quick_ && in_circle(save_, x, y, 1.3f)) return TE_SAVE;
     if (quick_ && in_circle(load_, x, y, 1.3f)) return TE_LOAD;
     if (rewind_on_ && in_circle(rewind_, x, y, 1.3f)) return TE_REWIND;
+    if (map_on_ && in_circle(map_, x, y, 1.3f)) return TE_MAP;
     if (in_pill(l_, x, y, 1.3f)) return TE_L;
     if (in_pill(r_, x, y, 1.3f)) return TE_R;
     if (in_pill(start_, x, y, 1.3f)) return TE_START;
@@ -479,6 +486,20 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         for (int i = -1; i <= 1; i++)
             dl->AddLine(ImVec2(menu_.x - w * 0.5f, menu_.y + i * g), ImVec2(menu_.x + w * 0.5f, menu_.y + i * g), icon, t);
     }
+    // Level map: a folded map with a pin
+    if (map_on_) {
+        round_button(map_, anim_tap_[5], false);
+        const float s = map_.r * 0.5f, t = std::max(1.3f, map_.r * 0.1f);
+        const ImVec2 pts[8] = {ImVec2(map_.x - s, map_.y - s * 0.62f), ImVec2(map_.x - s * 0.33f, map_.y - s * 0.85f),
+                               ImVec2(map_.x + s * 0.33f, map_.y - s * 0.62f), ImVec2(map_.x + s, map_.y - s * 0.85f),
+                               ImVec2(map_.x + s, map_.y + s * 0.62f), ImVec2(map_.x + s * 0.33f, map_.y + s * 0.85f),
+                               ImVec2(map_.x - s * 0.33f, map_.y + s * 0.62f), ImVec2(map_.x - s, map_.y + s * 0.85f)};
+        dl->AddPolyline(pts, 8, icon, t, ImDrawFlags_Closed);
+        dl->AddLine(pts[1], pts[6], icon, t * 0.8f);
+        dl->AddLine(pts[2], pts[5], icon, t * 0.8f);
+        dl->AddCircleFilled(ImVec2(map_.x + s * 0.05f, map_.y - s * 0.1f), s * 0.26f, p.c(255, 210, 63, 0.95f), 16);
+        text("MAP", map_.x, map_.y + map_.r * 1.45f, map_.r * 0.5f, p.c(226, 226, 255, 0.9f));
+    }
     round_button(display_, anim_tap_[1], false);
     {
         const float s = display_.r * 0.62f, t = std::max(1.2f, display_.r * 0.09f), o = display_.r * 0.17f;
@@ -588,6 +609,7 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
             mark_c(load_, TE_LOAD);
         }
         if (rewind_on_) mark_c(rewind_, TE_REWIND);
+        if (map_on_) mark_c(map_, TE_MAP);
         mark_p(l_, TE_L);
         mark_p(r_, TE_R);
         mark_p(start_, TE_START);

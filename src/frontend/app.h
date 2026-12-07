@@ -131,6 +131,8 @@ struct App {
     bool map_thumbs_dirty = true;
     float map_zoom = 0.0f;      // 0 = fit
     float map_pan_x = 0, map_pan_y = 0;
+    bool map_focus = false;     // centre the level map on (map_focus_x, map_focus_y) next time
+    int map_focus_x = 0, map_focus_y = 0;
 
     // Fonts
     ImFont* font_body = nullptr;

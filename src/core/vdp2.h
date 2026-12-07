@@ -31,6 +31,21 @@ public:
     // One normal background layer (0..3) on its own, for the frontend's level map:
     // frame_w x frame_h RGBA, alpha 0 where the layer is transparent.
     void render_layer(int n, std::vector<u32>& out);
+    // One pattern (character) of a cell-mode layer, as its pattern name data gives it
+    struct PatternName {
+        u32 charnum = 0;   // in 0x20-byte units
+        u32 palette = 0;
+        bool hf = false, vf = false;
+    };
+    // The pattern under position (px, py) of layer n's map (scroll already applied by the
+    // caller, wrapped to the map). Returns the pattern's size in dots (8 or 16), 0 for a
+    // bitmap layer. Used by the frontend to draw a whole level from the game's block map.
+    int pattern_at(int n, int px, int py, PatternName& out) const;
+    // Pattern size in 0x20-byte character units (a 16x16 256-colour pattern is 8)
+    int pattern_units(int n) const;
+    // Draws one pattern of layer n as RGBA (alpha 0 where transparent), size x size dots.
+    void draw_pattern(int n, const PatternName& pn, u32* out, int stride) const;
+
     // Integer screen scroll of NBG0/NBG1 (SCXIN/SCYIN), 0 for NBG2/3
     int scroll_x(int n) const { return n < 2 ? int(regs_[(0x70 + n * 0x10) >> 1] & 0x7FF) : 0; }
     int scroll_y(int n) const { return n < 2 ? int(regs_[(0x74 + n * 0x10) >> 1] & 0x7FF) : 0; }

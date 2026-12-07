@@ -33,7 +33,7 @@ Forest included) on Windows and Android. Development is tracked in
 | Android (arm64): touch controls, Bluetooth/USB controllers, the same menu and options | done (beta) |
 | Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
 | GPU shader filters: xBR, AMD FSR 1 (EASU + RCAS), CRT | done (Vulkan) |
-| Save states (8 slots + automatic resume point), level and world maps | done |
+| Save states (8 slots + automatic resume point), whole level maps, world map, Electoon cage tracker | done |
 | Rewind (up to 60 s), run-ahead (1 frame), vibration on hits, screenshots | done |
 | Enhancements: widescreen, high-resolution rendering | planned |
 
@@ -55,7 +55,7 @@ Menu pages:
 |---|---|
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete |
-| Map | Level map drawn while you play (zoom, pan, camera and Rayman marker) and the world map with every level seen so far |
+| Map | The whole map of the level being played (zoom, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map) and the world map with every map drawn so far and the cages of each level |
 | Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
@@ -89,8 +89,16 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
 - When you leave a game (Quit game, closing the window) ThunderMan stores a
   *resume point*. Home then shows **Continue**, which starts the disc and puts you
   back at that exact moment. It can be turned off in Settings.
-- The level map draws itself from the game's own background layer as you explore,
-  so it shows only what you have already seen. Maps are kept across sessions.
+- The level map is drawn whole a moment after a level map starts, from the game's
+  own block map, so it is complete before you explore it. Maps are kept across
+  sessions; maps saved by versions before 1.1 (drawn as you explored) are replaced
+  by the whole map the next time you enter them.
+- The map page counts the level's six Electoon cages: how many are opened, and one
+  chip per cage saying which map of the level it is in and where (a tap centres the
+  map on it). Cages are marked on the map: closed ones pulse in yellow, opened ones
+  have a green tick. The world map shows the count for every level and every map.
+  Where the cages are comes from the disc's level files; which are opened, from the
+  game's own memory.
 - **Backspace** (hold) rewinds: the last 20 seconds of play are kept (10 to 60 in
   Settings > Play) and the game runs backwards, twice as fast, while you hold it.
   A fall into a pit is undone in a second. Rewind can be turned off in Settings.
@@ -98,7 +106,8 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
   menu's Home page has a *Screenshot* button too).
 - Settings > Play > *Run-ahead* shows the frame the game would draw next and rolls
   back, which removes one frame of input lag. It runs every frame about two and a
-  half times, so it is off by default.
+  half times, so it is off by default, and it turns itself off (with a message)
+  when the device cannot keep up.
 - *Vibration on hits* shakes the controller (or the phone) when Rayman is hit, and
   harder when he loses a life.
 - The resume point is also refreshed every 5 minutes of play.
@@ -141,8 +150,10 @@ F11 or Alt+Enter toggles fullscreen.
    and come back on a touch. Size (overall, and for the D-pad, the buttons and the
    small buttons on their own), opacity, lighting, height, vibration and a
    drag-and-drop layout editor are in Settings > Touch controls. The Back button
-   opens the menu. Screenshots (Home > Screenshot in the in-game menu) go to the
-   phone's gallery, in Pictures/ThunderMan.
+   opens the menu. The **MAP** button (after quick load) opens the level map with
+   its cages; it can be turned off in Settings > Touch controls. Screenshots
+   (Home > Screenshot in the in-game menu) go to the phone's gallery, in
+   Pictures/ThunderMan.
 
 New versions install from inside the app: at start it looks at this project's
 GitHub releases, and Home shows a card with *Download and install* when a newer APK
@@ -186,7 +197,10 @@ is missing. Keys never go in the repository.
 
 Every version is published on the Releases page. To cut one, bump `VERSION`, add a
 `CHANGELOG.md` entry, then tag `vX.Y.Z` and push the tag. CI builds, tests and
-uploads the Windows package. The Android APK is attached to the same release with a
+uploads the Windows package. If a run fails for reasons outside the project, run
+the *build* workflow again by hand (Actions > build > Run workflow) with the tag: it
+builds that tag and creates the release, or replaces its Windows zip if the release
+is already there. The Android APK is attached to the same release with a
 `ThunderMan-x.y.z-android-arm64.apk.sha256` file next to it: the in-app updater
 picks the newest release with an APK and checks the download against that file.
 

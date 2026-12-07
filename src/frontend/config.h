@@ -34,7 +34,7 @@ constexpr int kStateSlots = 8;  // numbered 1..8; 0 is the automatic "resume" st
 enum Aspect : int { ASPECT_4_3, ASPECT_PIXEL, ASPECT_STRETCH, ASPECT_COUNT };
 
 // On-screen controls that the layout editor can move (touch.h draws them).
-enum TouchElement : int { TE_DPAD, TE_ACTIONS, TE_L, TE_R, TE_START, TE_MENU, TE_DISPLAY, TE_FAST, TE_SAVE, TE_LOAD, TE_REWIND, TE_COUNT };
+enum TouchElement : int { TE_DPAD, TE_ACTIONS, TE_L, TE_R, TE_START, TE_MENU, TE_DISPLAY, TE_FAST, TE_SAVE, TE_LOAD, TE_REWIND, TE_MAP, TE_COUNT };
 const char* touch_element_key(int e);  // ini key suffix: "dpad", "actions", ...
 // Picture placement while the touch controls are shown
 enum TouchMode : int { TOUCH_SPLIT, TOUCH_OVERLAY, TOUCH_MODE_COUNT };
@@ -81,6 +81,7 @@ struct Config {
     bool touch_haptics = true;  // a short vibration on each press
     bool touch_quick_states = true;  // quick save / load buttons next to Menu
     bool touch_rewind = true;        // a rewind button (hold) next to the display button
+    bool touch_map = true;           // a button that opens the level map, after quick load
     int touch_mode = TOUCH_SPLIT;
     float touch_off[TE_COUNT][2] = {};  // layout editor offsets, fractions of the screen height
     void reset_touch_layout();
