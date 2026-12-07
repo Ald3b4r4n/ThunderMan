@@ -500,6 +500,269 @@ bool big_button(App& app, const char* label, bool primary, ImVec2 size, bool pla
     return pressed;
 }
 
+// ---------------------------------------------------------------- updates
+// In-app updates on Android (Updater.java finds, downloads and installs a newer
+// APK from the GitHub releases). On the desktop, TM_UPDATE_FAKE stands in for the
+// updater's status to look at these screens: "state|version|progress|message|notes",
+// with \n in the notes written as \\n.
+
+enum { UPD_IDLE, UPD_CHECKING, UPD_CURRENT, UPD_AVAILABLE, UPD_DOWNLOADING, UPD_INSTALLING, UPD_ERROR };
+
+struct UpdateView {
+    int state = UPD_IDLE;
+    std::string version, message, notes;
+    int progress = 0;  // download, 0..1000; -1 when the size is unknown
+};
+
+bool updates_supported() {
+#if defined(__ANDROID__)
+    return true;
+#else
+    return std::getenv("TM_UPDATE_FAKE") != nullptr;
+#endif
+}
+
+// The updater's state, read a few times a second.
+const UpdateView& update_view() {
+    static UpdateView v;
+    static double next = -1.0;
+    const double now = ImGui::GetTime();
+    if (now < next) return v;
+    next = now + 0.2;
+    std::string raw;
+    char sep = '\n';
+#if defined(__ANDROID__)
+    raw = android::update_status();
+#else
+    if (const char* f = std::getenv("TM_UPDATE_FAKE")) raw = f;
+    sep = '|';
+#endif
+    std::string field[5];
+    size_t at = 0;
+    for (int i = 0; i < 5; i++) {
+        const size_t e = i < 4 ? raw.find(sep, at) : std::string::npos;
+        field[i] = raw.substr(at, e == std::string::npos ? std::string::npos : e - at);
+        if (e == std::string::npos) break;
+        at = e + 1;
+    }
+    if (sep != '\n')
+        for (size_t p; (p = field[4].find("\\n")) != std::string::npos;) field[4].replace(p, 2, "\n");
+    v.state = std::atoi(field[0].c_str());
+    v.version = field[1];
+    v.progress = std::atoi(field[2].c_str());
+    v.message = field[3];
+    v.notes = field[4];
+    return v;
+}
+
+void update_check(bool manual) {
+#if defined(__ANDROID__)
+    android::update_check(manual);
+#else
+    (void)manual;
+#endif
+}
+
+void update_install() {
+#if defined(__ANDROID__)
+    android::update_install();
+#endif
+}
+
+// Cuts a UTF-8 string to about n bytes, on a character boundary.
+std::string clip(std::string t, size_t n) {
+    if (t.size() <= n) return t;
+    while (n > 0 && (static_cast<unsigned char>(t[n]) & 0xC0) == 0x80) n--;
+    t.resize(n);
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    return t + "...";
+}
+
+// The release notes (a CHANGELOG section in Markdown), shortened: the summary
+// line and the first few top-level points.
+void update_notes(const std::string& body, std::string* lead, std::vector<std::string>* items, size_t max_items) {
+    lead->clear();
+    items->clear();
+    bool in_sub = false;
+    size_t at = 0;
+    while (at <= body.size()) {
+        size_t e = body.find('\n', at);
+        if (e == std::string::npos) e = body.size();
+        std::string line = body.substr(at, e - at);
+        at = e + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        for (size_t p; (p = line.find("**")) != std::string::npos;) line.erase(p, 2);
+        line.erase(std::remove(line.begin(), line.end(), '`'), line.end());
+        size_t ind = 0;
+        while (ind < line.size() && line[ind] == ' ') ind++;
+        const std::string t = line.substr(ind);
+        if (t.empty() || t[0] == '#') continue;
+        const bool bullet = t.size() > 1 && (t[0] == '-' || t[0] == '*') && t[1] == ' ';
+        if (bullet && ind == 0) {
+            in_sub = false;
+            if (items->size() >= max_items) break;
+            items->push_back(t.substr(2));
+        } else if (bullet) {
+            in_sub = true;  // details of a point: left out
+        } else if (ind > 0) {
+            if (!in_sub && !items->empty()) items->back() += " " + t;
+        } else if (items->empty()) {
+            *lead += (lead->empty() ? "" : " ") + t;
+        }
+    }
+    for (std::string& it : *items) it = clip(it, 150);
+    *lead = clip(*lead, 200);
+}
+
+void update_notes_view(const UpdateView& u, size_t max_items) {
+    std::string lead;
+    std::vector<std::string> items;
+    update_notes(u.notes, &lead, &items, max_items);
+    ImGui::PushTextWrapPos(0.0f);
+    if (!lead.empty()) ImGui::TextUnformatted(lead.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+    for (const std::string& it : items) {
+        ImGui::Bullet();
+        ImGui::TextUnformatted(it.c_str());
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+}
+
+// Download progress: a rounded track filled with the violet-to-blue gradient.
+void update_progress(App& app, const UpdateView& u) {
+    const float s = app.ui_scale;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, 12 * s);
+    const ImVec2 q(p.x + size.x, p.y + size.y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float r = size.y * 0.5f;
+    dl->AddRectFilled(p, q, rgba(16, 14, 40, 230), r);
+    float x0 = p.x, x1;
+    if (u.progress >= 0) {
+        x1 = p.x + size.x * std::clamp(u.progress / 1000.0f, 0.0f, 1.0f);
+    } else {  // size unknown: a segment sweeping across
+        const float t = float(std::fmod(ImGui::GetTime() * 0.7, 1.0));
+        x0 = p.x + (size.x * 1.3f) * t - size.x * 0.3f;
+        x1 = x0 + size.x * 0.3f;
+        x0 = std::max(x0, p.x);
+        x1 = std::min(x1, q.x);
+    }
+    if (x1 - x0 > 2 * r) fill_gradient(dl, ImVec2(x0, p.y), ImVec2(x1, q.y), rgba(144, 94, 255), rgba(62, 128, 255), r);
+    dl->AddRect(p, q, kRim, r, 1.0f);
+    ImGui::Dummy(size);
+    char buf[64];
+    if (u.progress >= 0) std::snprintf(buf, sizeof(buf), "Downloading  %d%%", u.progress / 10);
+    else std::snprintf(buf, sizeof(buf), "Downloading...");
+    muted("%s", buf);
+}
+
+// What can be done now: install, follow the download, or read why it failed.
+void update_actions(App& app, const UpdateView& u, bool* later) {
+    const float s = app.ui_scale;
+    const bool fresh_msg = u.message.empty() || u.message == "Version " + u.version + " is available.";
+    switch (u.state) {
+    case UPD_DOWNLOADING:
+        update_progress(app, u);
+        break;
+    case UPD_INSTALLING:
+        ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
+        ImGui::TextUnformatted("Waiting for the installer: confirm the update on the Android screen.");
+        ImGui::PopStyleColor();
+        break;
+    case UPD_AVAILABLE:
+    case UPD_ERROR: {
+        if (!fresh_msg) {
+            ImGui::PushStyleColor(ImGuiCol_Text, u.state == UPD_ERROR ? kDanger : kAccent);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(u.message.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+        const float bw = std::min(300 * s, ImGui::GetContentRegionAvail().x);
+        if (big_button(app, u.state == UPD_ERROR ? "Try again" : "Download and install", true,
+                       ImVec2(bw, ImGui::GetFrameHeight() * 1.35f)))
+            update_install();
+        if (later) {
+            ImGui::SameLine(0, 12 * s);
+            if (big_button(app, "Later", false, ImVec2(std::min(130 * s, ImGui::GetContentRegionAvail().x), ImGui::GetFrameHeight() * 1.35f)))
+                *later = true;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+// Home: a card when a newer version is out.
+void update_banner(App& app) {
+    if (!updates_supported()) return;
+    const UpdateView& u = update_view();
+    static std::string dismissed;  // "Later": hidden until the next start
+    const bool show = !u.version.empty() && dismissed != u.version &&
+                      (u.state == UPD_AVAILABLE || u.state == UPD_DOWNLOADING || u.state == UPD_INSTALLING || u.state == UPD_ERROR);
+    if (!show) return;
+    const float s = app.ui_scale;
+    card_begin(app, "update", true);
+    card_label(app, "UPDATE AVAILABLE");
+    ImGui::PushFont(app.font_bold, 20.0f);
+    ImGui::Text("ThunderMan %s", u.version.c_str());
+    ImGui::PopFont();
+    ImGui::SameLine(0, 10 * s);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3 * s);  // on the title's baseline
+    muted("you have %s", TM_VERSION);
+    update_notes_view(u, 3);
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    bool later = false;
+    update_actions(app, u, &later);
+    if (later) dismissed = u.version;
+    card_end();
+    ImGui::Dummy(ImVec2(0, 2 * s));
+}
+
+// About: check by hand and see where things stand.
+void update_panel(App& app) {
+    if (!updates_supported()) return;
+    const UpdateView& u = update_view();
+    const float s = app.ui_scale;
+    card_begin(app, "updates");
+    card_label(app, "UPDATES");
+    switch (u.state) {
+    case UPD_IDLE: muted("ThunderMan %s. Looks for a new version on GitHub at start.", TM_VERSION); break;
+    case UPD_CHECKING: muted("Checking for updates..."); break;
+    case UPD_CURRENT:
+        ImGui::PushStyleColor(ImGuiCol_Text, kGood);
+        ImGui::Text("ThunderMan %s is the latest version.", TM_VERSION);
+        ImGui::PopStyleColor();
+        break;
+    default:
+        if (!u.version.empty()) {
+            ImGui::PushFont(app.font_bold, 18.0f);
+            ImGui::Text("Version %s is available", u.version.c_str());
+            ImGui::PopFont();
+            update_notes_view(u, 4);
+        }
+        break;
+    }
+    if (u.version.empty() && u.state == UPD_ERROR) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(u.message.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    } else {
+        update_actions(app, u, nullptr);
+    }
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    const bool busy = u.state == UPD_CHECKING || u.state == UPD_DOWNLOADING || u.state == UPD_INSTALLING;
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(u.state == UPD_CHECKING ? "Checking..." : "Check for updates")) update_check(true);
+    ImGui::EndDisabled();
+    card_end();
+    ImGui::Dummy(ImVec2(0, 2 * s));
+}
+
 void page_home(App& app) {
     Config& c = app.cfg;
     const float s = app.ui_scale;
@@ -536,6 +799,8 @@ void page_home(App& app) {
     std::snprintf(buf, sizeof(buf), "ThunderMan %s", TM_VERSION);
     chip(app, buf, rgba(150, 120, 255));
     ImGui::Dummy(ImVec2(0, 6 * s));
+
+    update_banner(app);
 
     // Disc
     card_begin(app, "disc");
@@ -1477,6 +1742,8 @@ void page_about(App& app) {
         ImGui::Dummy(ImVec2(full, 0));
     }
 
+    update_panel(app);
+
     // Developer
     card_begin(app, "dev");
     {
@@ -2037,6 +2304,15 @@ void App::ui_frame() {
     }
 
     refresh_slots();
+    // A newer version was found (Android checks at start): say so once.
+    if (updates_supported()) {
+        static std::string announced;
+        const UpdateView& u = update_view();
+        if (u.state == UPD_AVAILABLE && !u.version.empty() && u.version != announced) {
+            announced = u.version;
+            show_toast("ThunderMan " + u.version + " is available: Home > Download and install", 6.0);
+        }
+    }
     ImDrawList* fg = ImGui::GetForegroundDrawList();
     if (touch_edit) touch_editor(*this);
     else if (menu_open || !booted) draw_menu(*this);

@@ -124,6 +124,11 @@ F11 or Alt+Enter toggles fullscreen.
    touch. Size, opacity, lighting, height, vibration and a drag-and-drop layout
    editor are in Settings > Touch controls. The Back button opens the menu.
 
+New versions install from inside the app: at start it looks at this project's
+GitHub releases, and Home shows a card with *Download and install* when a newer APK
+is out (About > Updates checks by hand). Android asks once to allow ThunderMan to
+install apps, then asks to confirm each update. Nothing else goes online.
+
 Settings, saves, save states and maps are kept in
 `Android/data/io.github.ald3b4r4n.thunderman/files` (removed if the app is
 uninstalled). Leaving the app keeps a resume point, so Android closing it in the
@@ -161,7 +166,9 @@ is missing. Keys never go in the repository.
 
 Every version is published on the Releases page. To cut one, bump `VERSION`, add a
 `CHANGELOG.md` entry, then tag `vX.Y.Z` and push the tag. CI builds, tests and
-uploads the Windows package.
+uploads the Windows package. The Android APK is attached to the same release with a
+`ThunderMan-x.y.z-android-arm64.apk.sha256` file next to it: the in-app updater
+picks the newest release with an APK and checks the download against that file.
 
 ## Tools
 

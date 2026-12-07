@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.2 - 2026-12-07
+
+In-app updates on Android.
+
+- Android: at start, ThunderMan looks for a newer version on the GitHub releases. When
+  there is one, a card on Home shows what is new with a *Download and install*
+  button (or *Later*); the download shows its progress, is checked against the
+  release's SHA-256 file, and Android's installer asks to confirm the update. Saves
+  and settings stay.
+- About > Updates: check for a new version by hand and see where the update stands.
+- The first time, Android asks to allow ThunderMan to install apps; the update goes
+  on once it is allowed. The update check is the only thing that goes online.
+- The first update in the app is the one after 0.8.2: 0.8.1 and older have to be
+  updated by hand once.
+
 ## 0.8.1 - 2026-12-07
 
 Faster infinite helicopter.

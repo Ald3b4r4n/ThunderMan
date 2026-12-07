@@ -555,6 +555,7 @@ int run_sdl(Saturn& s, Options& opt) {
     if (!app.win) { std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
 #if defined(__ANDROID__)
     SDL_SetWindowFullscreen(app.win, true);  // no status or navigation bar
+    android::update_check(false);            // a newer version on GitHub? (quiet when offline)
 #else
     SDL_SetWindowMinimumSize(app.win, 640, 448);
     if (app.cfg.fullscreen) SDL_SetWindowFullscreen(app.win, true);

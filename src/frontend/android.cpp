@@ -63,6 +63,24 @@ void haptic_tick() {
     });
 }
 
+void update_check(bool manual) {
+    with_activity([&](JNIEnv* env, jclass cls) -> bool {
+        jmethodID m = env->GetStaticMethodID(cls, "updateCheck", "(Z)V");
+        if (m) env->CallStaticVoidMethod(cls, m, jboolean(manual));
+        return true;
+    });
+}
+
+std::string update_status() { return call_string("updateStatus"); }
+
+void update_install() {
+    with_activity([](JNIEnv* env, jclass cls) -> bool {
+        jmethodID m = env->GetStaticMethodID(cls, "updateInstall", "()V");
+        if (m) env->CallStaticVoidMethod(cls, m);
+        return true;
+    });
+}
+
 void request_file_access() {
     with_activity([](JNIEnv* env, jclass cls) -> bool {
         jmethodID m = env->GetStaticMethodID(cls, "requestFileAccess", "()V");

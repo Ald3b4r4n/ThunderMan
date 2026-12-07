@@ -10,4 +10,10 @@ bool has_file_access();         // may read disc images anywhere in shared stora
 void request_file_access();     // opens the system's "all files access" screen (or asks)
 void haptic_tick();             // a short vibration (touch controls)
 
+// In-app updates (Updater.java). update_status() is
+// "state\nversion\nprogress\nmessage\nnotes"; states as in Updater.java.
+void update_check(bool manual); // looks for a newer release on GitHub, in the background
+std::string update_status();
+void update_install();          // downloads the new APK and opens the system installer
+
 }  // namespace thunder::android

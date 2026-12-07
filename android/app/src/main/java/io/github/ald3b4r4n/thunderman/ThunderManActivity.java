@@ -24,7 +24,28 @@ public class ThunderManActivity extends SDLActivity {
         return new String[] { "main" };
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Updater.resumed(this);
+    }
+
     // Called from C++ (src/frontend/android.cpp).
+
+    // In-app updates (Updater.java): check GitHub, then download and install.
+    public static void updateCheck(boolean manual) {
+        final Activity a = mSingleton;
+        if (a != null) Updater.check(a, manual);
+    }
+
+    public static String updateStatus() {
+        return Updater.status();
+    }
+
+    public static void updateInstall() {
+        final Activity a = mSingleton;
+        if (a != null) Updater.install(a);
+    }
 
     public static String storageRoot() {
         return Environment.getExternalStorageDirectory().getAbsolutePath();
