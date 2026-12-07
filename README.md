@@ -30,7 +30,9 @@ Development is tracked in [CHANGELOG.md](CHANGELOG.md).
 | VDP2 rotation layers, windows | planned |
 | Launcher / in-game menu, input remapping, Xbox controllers, cheats, saves manager | done |
 | Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
-| Enhancements: widescreen, high-resolution rendering, save states | planned |
+| GPU shader filters: xBR, AMD FSR 1 (EASU + RCAS), CRT | done (Vulkan) |
+| Save states (8 slots + automatic resume point), level and world maps | done |
+| Enhancements: widescreen, high-resolution rendering | planned |
 
 Current progress: the game boots, plays its menus and the world map, and runs the
 first level with music, sound and graphics. Only the opening of the game has been
@@ -48,13 +50,44 @@ Menu pages:
 
 | Page | What it does |
 |---|---|
-| Home | Disc image, last session, Play / Resume / Reset / Quit game, quick filter choice |
-| Settings | Window size, fullscreen, renderer (Vulkan by default), VSync, FPS counter, upscaling filter, aspect ratio, integer scaling, scanlines, volume, music volume, CD speed |
-| Controls | Rebind every button for keyboard and controller, stick dead zone |
+| Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game, quick filter choice |
+| Save states | Resume point and 8 slots with pictures: save, load, delete |
+| Map | Level map drawn while you play (zoom, pan, camera and Rayman marker) and the world map with every level seen so far |
+| Cheats | Infinite lives, infinite health, all powers, super jump (1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
-| Cheats | Infinite lives, infinite health, super jump |
+| Controls | Rebind every button for keyboard and controller, stick dead zone |
+| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, CD speed, resume point |
 
-Settings live in `thunderman.ini` and saves in `saves\` next to `ThunderMan.exe`.
+Settings live in `thunderman.ini` and saves in `saves\` next to `ThunderMan.exe`:
+game saves (backup memory), `saves\states\` (save states) and `saves\maps\` (one
+PNG per level map).
+
+### Picture filters
+
+| Filter | Renderer | What it does |
+|---|---|---|
+| Pixel | any | Nearest neighbour: hard square pixels |
+| Smooth | any | Bilinear |
+| Sharp | any | Sharp bilinear: whole-pixel scaling, soft edges only between pixels (default) |
+| Scale2x / 3x / 4x | any | Pixel-art upscalers (EPX family), done on the CPU |
+| xBR | GPU | xBR level 2 edge interpolation, a shader on the graphics card |
+| FSR | GPU | AMD FidelityFX Super Resolution 1: EASU upscaling, then RCAS sharpening (sharpness in Settings) |
+| CRT | GPU | Scanlines and an aperture-grille mask (strength in Settings) |
+
+The GPU filters run as Vulkan shaders through SDL's GPU renderer. Choosing one
+switches the renderer to *gpu* automatically. If Vulkan is not available the picture
+falls back to sharp bilinear. DLSS is not supported: it needs NVIDIA's SDK and is
+made for 3D games with motion vectors, which a 2D Saturn game does not have.
+
+### Save states and maps
+
+- **F5** saves a state in the current slot, **F9** loads it, **M** opens the map.
+  Controller buttons for them can be set on the Controls page.
+- When you leave a game (Quit game, closing the window) ThunderMan stores a
+  *resume point*. Home then shows **Continue**, which starts the disc and puts you
+  back at that exact moment. It can be turned off in Settings.
+- The level map draws itself from the game's own background layer as you explore,
+  so it shows only what you have already seen. Maps are kept across sessions.
 
 Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
 [--cd-speed X] [--saves DIR] [--headless N] [--log cd,hle,...]`.
@@ -65,13 +98,15 @@ Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
 |---|---|---|---|
 | D-pad | Move | Arrow keys | D-pad / left stick |
 | C | Jump | C | A |
-| A | Punch | Z | X |
-| B | | X | B |
+| B | Punch (hold to charge) | X | X |
+| A | Action (plant a seed) | Z | B |
 | X / Y / Z | | A / S / D | LT / Y / RT |
 | L / R | | Q / W | LB / RB |
 | Start | Pause | Enter | Menu |
 | *Menu* | ThunderMan menu | Esc | View |
 | *Fast forward* | | Tab (hold) | Right stick press (hold) |
+| *Save state / load state* | | F5 / F9 | (unbound) |
+| *Map* | | M | (unbound) |
 
 F11 or Alt+Enter toggles fullscreen.
 
@@ -98,6 +133,9 @@ uploads the Windows package.
 
 - `tools/disc.py`: lists or extracts the ISO9660 file system of a Saturn CUE/BIN.
 - `tools/sh2dis.py`: a small SH-2 disassembler used for reverse engineering.
+- `tools/build_shaders.py`: compiles `shaders/*.frag` (GLSL) to SPIR-V and writes
+  `src/frontend/gpu_shaders.h`. The generated header is committed, so a normal build
+  needs no shader compiler. It works with `glslangValidator`, `glslc` or `impellerc`.
 
 ## License
 
@@ -108,5 +146,6 @@ MIT for the ThunderMan source code. See [LICENSE](LICENSE).
 ThunderMan links [SDL3](https://github.com/libsdl-org/SDL) (zlib licence),
 [Dear ImGui](https://github.com/ocornut/imgui) (MIT licence) and the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core (MIT licence, includes
-SoftFloat). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the release zip
+SoftFloat). The FSR shader is a port of AMD FidelityFX Super Resolution 1 (MIT) and
+the xBR shader follows Hyllian's xBR algorithm (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the release zip
 includes their original licence files in `licenses/`.

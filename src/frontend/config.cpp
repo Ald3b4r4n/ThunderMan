@@ -20,6 +20,7 @@ const ActionInfo kActions[ACT_COUNT] = {
     {"X", "x", PAD_X}, {"Y", "y", PAD_Y}, {"Z", "z", PAD_Z},
     {"L", "l", PAD_L}, {"R", "r", PAD_R},
     {"Menu", "menu", 0}, {"Fast forward", "fast_forward", 0},
+    {"Save state", "save_state", 0}, {"Load state", "load_state", 0}, {"Map", "map", 0},
 };
 
 std::string pad_to_string(int b) {
@@ -51,22 +52,23 @@ Config::Config() {
 void Config::default_keys() {
     const int k[ACT_COUNT] = {
         SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RETURN,
-        SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_C,      // A punch, B, C jump
+        SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_C,      // A action, B punch, C jump
         SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D,
         SDL_SCANCODE_Q, SDL_SCANCODE_W,
         SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB,
+        SDL_SCANCODE_F5, SDL_SCANCODE_F9, SDL_SCANCODE_M,
     };
     std::copy(k, k + ACT_COUNT, keys);
 }
 
 void Config::default_pad() {
-    // Xbox layout. In Rayman, Saturn C jumps and A punches: put jump on the
+    // Xbox layout. In Rayman, Saturn C jumps and B punches: put jump on the
     // bottom face button and punch on the left one, as in most platformers.
     const int p[ACT_COUNT] = {
         SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
         SDL_GAMEPAD_BUTTON_START,
-        SDL_GAMEPAD_BUTTON_WEST,           // Saturn A  <- Xbox X
-        SDL_GAMEPAD_BUTTON_EAST,           // Saturn B  <- Xbox B
+        SDL_GAMEPAD_BUTTON_EAST,           // Saturn A  <- Xbox B
+        SDL_GAMEPAD_BUTTON_WEST,           // Saturn B  <- Xbox X
         SDL_GAMEPAD_BUTTON_SOUTH,          // Saturn C  <- Xbox A
         kPadLeftTrigger,                   // Saturn X  <- LT
         SDL_GAMEPAD_BUTTON_NORTH,          // Saturn Y  <- Xbox Y
@@ -75,6 +77,8 @@ void Config::default_pad() {
         SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, // Saturn R  <- RB
         SDL_GAMEPAD_BUTTON_BACK,           // Menu      <- View
         SDL_GAMEPAD_BUTTON_RIGHT_STICK,    // Fast forward <- right stick click
+        kPadNone, kPadNone,                // save / load state: menu, or bind them
+        kPadNone,                          // map: menu, or bind it
     };
     std::copy(p, p + ACT_COUNT, pad);
 }
@@ -104,6 +108,9 @@ void Config::load(const std::string& path) {
     get_b("fullscreen", fullscreen);
     get_b("vsync", vsync);
     get_s("renderer", renderer);
+    int version = 1;
+    get_i("config_version", version, 1, 100);
+    if (version < 2 && renderer == "vulkan") renderer = "gpu";  // 0.4 default; "gpu" adds the shaders
     get_b("show_fps", show_fps);
     get_i("filter", filter, 0, FILTER_COUNT - 1);
     get_i("aspect", aspect, 0, ASPECT_COUNT - 1);
@@ -116,7 +123,13 @@ void Config::load(const std::string& path) {
     get_b("cheat_lives", cheat_lives);
     get_b("cheat_health", cheat_health);
     get_b("cheat_jump", cheat_jump);
-    get_i("jump_boost", jump_boost, 2, 3);
+    { int jb = 0; get_i("jump_boost", jb, 2, 3); if (jb) jump_pct = jb * 100; }  // 0.4 setting
+    get_i("jump_pct", jump_pct, 150, 300);
+    get_b("cheat_powers", cheat_powers);
+    get_i("fsr_sharpness", fsr_sharpness, 0, 100);
+    get_i("crt_mask", crt_mask, 0, 100);
+    get_i("state_slot", state_slot, 1, kStateSlots);
+    get_b("auto_state", auto_state);
     get_s("last_played", last_played);
     get_i("last_seconds", last_seconds, 0, 1 << 30);
     { auto it = kv.find("last_frames"); if (it != kv.end()) last_frames = std::atoll(it->second.c_str()); }
@@ -131,22 +144,27 @@ void Config::load(const std::string& path) {
         auto p = kv.find(std::string("pad_") + action_key(a));
         if (p != kv.end()) pad[a] = pad_from_string(p->second);
     }
+    // 0.4 put punch on Saturn A by mistake (Rayman punches with B). Swap the two
+    // when they are still the 0.4 defaults, so Xbox X punches.
+    if (version < 2 && pad[ACT_A] == SDL_GAMEPAD_BUTTON_WEST && pad[ACT_B] == SDL_GAMEPAD_BUTTON_EAST)
+        std::swap(pad[ACT_A], pad[ACT_B]);
 }
 
 void Config::save(const std::string& path) const {
     std::ofstream f(u8_to_path(path), std::ios::trunc);
     if (!f) return;
-    f << "# ThunderMan settings\n";
+    f << "# ThunderMan settings\nconfig_version=2\n";
     f << "disc=" << disc << "\n";
     f << "cd_speed=" << cd_speed << "\n";
     f << "scale=" << scale << "\nfullscreen=" << fullscreen << "\nvsync=" << vsync << "\n";
     f << "renderer=" << renderer << "\nshow_fps=" << show_fps << "\n";
     f << "filter=" << filter << "\naspect=" << aspect << "\ninteger_scale=" << integer_scale << "\n";
-    f << "scanlines=" << scanlines << "\n";
+    f << "scanlines=" << scanlines << "\nfsr_sharpness=" << fsr_sharpness << "\ncrt_mask=" << crt_mask << "\n";
     f << "volume=" << volume << "\nmusic_volume=" << music_volume << "\n";
     f << "stick_as_dpad=" << stick_as_dpad << "\ndeadzone=" << deadzone << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";
-    f << "cheat_jump=" << cheat_jump << "\njump_boost=" << jump_boost << "\n";
+    f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
+    f << "state_slot=" << state_slot << "\nauto_state=" << auto_state << "\n";
     f << "last_played=" << last_played << "\nlast_seconds=" << last_seconds << "\n";
     f << "last_frames=" << last_frames << "\nlast_fps=" << last_fps << "\n";
     for (int a = 0; a < ACT_COUNT; a++) {

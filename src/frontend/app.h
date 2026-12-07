@@ -3,7 +3,10 @@
 #include "core/saturn.h"
 #include "frontend/config.h"
 #include "frontend/frontend.h"
+#include "frontend/gpu_filters.h"
+#include "frontend/mapper.h"
 #include <SDL3/SDL.h>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -12,7 +15,7 @@ struct ImFont;
 
 namespace thunder {
 
-enum Page : int { PAGE_HOME, PAGE_SETTINGS, PAGE_CONTROLS, PAGE_SAVES, PAGE_CHEATS, PAGE_COUNT };
+enum Page : int { PAGE_HOME, PAGE_STATES, PAGE_MAP, PAGE_CHEATS, PAGE_SAVES, PAGE_CONTROLS, PAGE_SETTINGS, PAGE_COUNT };
 
 struct App {
     App(Saturn& s, Options& opt) : s(s), opt(opt) {}
@@ -29,7 +32,11 @@ struct App {
     SDL_Texture* tex_src = nullptr;      // emulator frame, 704x512 max
     SDL_Texture* tex_up = nullptr;       // Scale2x/3x/4x output
     SDL_Texture* tex_sharp = nullptr;    // sharp-bilinear integer prescale target
-    int up_w = 0, up_h = 0, sharp_w = 0, sharp_h = 0;
+    SDL_Texture* tex_fsr = nullptr;      // FSR: EASU output, sharpened by RCAS on the way out
+    int up_w = 0, up_h = 0, sharp_w = 0, sharp_h = 0, fsr_w = 0, fsr_h = 0;
+    GpuFilters gpu;                      // xBR / FSR / CRT shaders (GPU renderer only)
+    std::string gpu_why;                 // why they are unavailable
+    bool gpu_warned = false;
     SDL_AudioStream* audio = nullptr;
     SDL_Gamepad* pad = nullptr;
     std::vector<u32> up_buf, up_buf2;
@@ -72,6 +79,30 @@ struct App {
     Uint64 toast_until = 0;
     std::string boot_error;
 
+    // Save states (slot 0 = automatic resume point)
+    struct SlotInfo {
+        bool exists = false;
+        std::string when, level;
+        SDL_Texture* thumb = nullptr;
+        int thumb_w = 0, thumb_h = 0;
+    };
+    SlotInfo slots[kStateSlots + 1];
+    bool slots_dirty = true;
+    int load_after_boot = -1;   // slot to load as soon as the game has booted
+
+    // Level maps
+    Mapper mapper;
+    LevelMap viewed;            // a map opened from the world map
+    std::string view_id;        // "" = the level being played
+    SDL_Texture* map_tex = nullptr;
+    int map_tex_w = 0, map_tex_h = 0;
+    u64 map_tex_version = ~0ull;
+    std::string map_tex_id;
+    std::map<std::string, SDL_Texture*> map_thumbs;
+    bool map_thumbs_dirty = true;
+    float map_zoom = 0.0f;      // 0 = fit
+    float map_pan_x = 0, map_pan_y = 0;
+
     // Fonts
     ImFont* font_body = nullptr;
     ImFont* font_bold = nullptr;
@@ -89,6 +120,14 @@ struct App {
     void show_toast(const std::string& msg, double seconds = 3.0);
     void draw_game();
     std::string saves_dir() const;
+
+    // Save states (states.cpp)
+    std::string slot_path(int slot) const;
+    bool save_state_slot(int slot, bool quiet = false);
+    bool load_state_slot(int slot);
+    void delete_state_slot(int slot);
+    void refresh_slots();
+    void free_textures();       // thumbnails and map textures (renderer change / exit)
 
     // UI (ui.cpp)
     void ui_init();

@@ -4,6 +4,8 @@
 
 namespace thunder {
 
+class StateIO;
+
 struct Saturn;
 
 class Scu {
@@ -16,6 +18,7 @@ public:
 
     explicit Scu(Saturn& s) : s_(s) {}
     void reset();
+    void sync_state(StateIO& io);
 
     u32 read32(u32 off);
     void write32(u32 off, u32 v);

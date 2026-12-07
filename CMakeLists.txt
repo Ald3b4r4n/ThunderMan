@@ -59,6 +59,7 @@ add_custom_command(
 add_library(musashi STATIC
   ${musashi_SOURCE_DIR}/m68kcpu.c
   ${musashi_SOURCE_DIR}/softfloat/softfloat.c
+  src/core/m68k_state.c
   ${MUSASHI_GEN}/m68kops.c)
 target_include_directories(musashi PUBLIC ${musashi_SOURCE_DIR} ${MUSASHI_GEN})
 target_compile_definitions(musashi PUBLIC
@@ -75,6 +76,7 @@ add_library(tmcore STATIC
   src/core/bus.cpp
   src/core/cdblock.cpp
   src/core/cheats.cpp
+  src/core/savestate.cpp
   src/core/disc.cpp
   src/core/hle_bios.cpp
   src/core/saturn.cpp
@@ -102,7 +104,10 @@ if(TM_WITH_SDL)
     src/frontend/sdl_frontend.cpp
     src/frontend/config.cpp
     src/frontend/upscale.cpp
-    src/frontend/ui.cpp)
+    src/frontend/ui.cpp
+    src/frontend/gpu_filters.cpp
+    src/frontend/mapper.cpp
+    src/frontend/states.cpp)
   target_compile_definitions(ThunderMan PRIVATE TM_WITH_SDL=1)
   target_link_libraries(ThunderMan PRIVATE SDL3::SDL3-static imgui)
   if(MSVC)

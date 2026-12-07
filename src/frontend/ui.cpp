@@ -1,7 +1,8 @@
 // ThunderMan - launcher and in-game menu (Dear ImGui)
 //
 // The same menu is the pre-game launcher and, once the game runs, the pause menu
-// (Esc / controller View button). Pages: Home, Settings, Controls, Saves, Cheats.
+// (Esc / controller View button). Pages: Home, Save states, Map, Cheats, Saves,
+// Controls, Settings.
 #include "frontend/app.h"
 #include "core/path_util.h"
 #include "imgui.h"
@@ -34,7 +35,24 @@ const ImU32 kLine = rgba(46, 55, 94);
 const ImU32 kAccentU = rgba(255, 210, 63);
 const ImU32 kAccentDark = rgba(26, 22, 8);
 
-const char* const kPageNames[PAGE_COUNT] = {"Home", "Settings", "Controls", "Saves", "Cheats"};
+const char* const kPageNames[PAGE_COUNT] = {"Home", "Save states", "Map", "Cheats", "Saves", "Controls", "Settings"};
+const char* const kFilterShort[FILTER_COUNT] = {"Pixel", "Smooth", "Sharp", "Scale2x", "Scale3x", "Scale4x", "xBR", "FSR", "CRT"};
+const char* const kFilterNames[FILTER_COUNT] = {"Pixel (nearest)", "Smooth (bilinear)", "Sharp bilinear", "Scale2x", "Scale3x",
+                                                "Scale4x", "xBR (GPU shader)", "AMD FSR 1 (GPU shader)", "CRT (GPU shader)"};
+
+ImTextureID tex_id(SDL_Texture* t) { return ImTextureID(reinterpret_cast<intptr_t>(t)); }
+
+// Picks a picture filter; the shader ones switch to the GPU renderer if needed.
+void choose_filter(App& app, int f) {
+    app.cfg.filter = f;
+    if (filter_needs_gpu(f) && !app.gpu.ok() && app.cfg.renderer != "gpu") {
+        app.cfg.renderer = "gpu";
+        app.req_renderer = true;
+        app.show_toast("Switched the renderer to gpu (Vulkan) for the shader filters");
+    }
+    app.gpu_warned = false;
+    app.cfg.save(app.cfg_path);
+}
 
 ImVec4 col4(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 
@@ -367,7 +385,7 @@ void page_home(App& app) {
         ImGui::TextUnformatted("No disc selected");
         ImGui::PopStyleColor();
     }
-    int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump);
+    int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump) + int(c.cheat_powers);
     const char* pad = app.pad ? SDL_GetGamepadName(app.pad) : nullptr;
     ImGui::SameLine();
     muted("·  ThunderMan %s  ·  %s  ·  %s  ·  cheats: %d on", TM_VERSION, app.active_renderer.c_str(),
@@ -400,8 +418,11 @@ void page_home(App& app) {
     }
 
     section_title(app, "PICTURE", "Applied immediately. More options in Settings.");
-    static const char* const kFilters[] = {"Pixel", "Smooth", "Sharp", "Scale2x", "Scale3x", "Scale4x"};
-    if (segmented("filter", kFilters, FILTER_COUNT, &c.filter)) c.save(app.cfg_path);
+    int fsel = c.filter;
+    if (segmented("filter", kFilterShort, FILTER_COUNT, &fsel)) choose_filter(app, fsel);
+    if (filter_needs_gpu(c.filter) && !app.gpu.ok()) muted("Shaders unavailable: %s", app.gpu_why.c_str());
+    muted("%s  save state  ·  %s  load  ·  %s  map  ·  slot %d", key_label(c.keys[ACT_SAVE_STATE]).c_str(),
+          key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(), c.state_slot);
 
     // Action buttons, bottom right
     const float s = app.ui_scale;
@@ -425,6 +446,20 @@ void page_home(App& app) {
             app.menu_open = false;
             if (app.audio) SDL_ResumeAudioStreamDevice(app.audio);
         }
+    } else if (app.slots[0].exists && have_disc) {
+        // A resume point exists: continue from it, or start over.
+        const ImVec2 small(190 * s, play_size.y);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - small.x - 12 * s - 24 * s);
+        big_button(app, "New game", false, small, &pressed);
+        if (pressed) app.req_boot = true;
+        ImGui::SameLine(0, 12 * s);
+        big_button(app, "CONTINUE", true, play_size, &pressed);
+        if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
+        if (pressed) app.load_state_slot(0);
+        const std::string where = app.slots[0].level.empty() ? "" : "  ·  " + Mapper::level_title(app.slots[0].level);
+        const float tw = ImGui::CalcTextSize(("Resume point " + app.slots[0].when + where).c_str()).x;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - tw - 24 * s);
+        muted("Resume point %s%s", app.slots[0].when.c_str(), where.c_str());
     } else {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - 24 * s);
         ImGui::BeginDisabled(!have_disc);
@@ -458,11 +493,13 @@ void page_settings(App& app) {
                 for (int i = 0; i < n; i++) {
                     const char* d = SDL_GetRenderDriver(i);
                     if (!d || std::string(d) == "software") continue;
-                    if (ImGui::Selectable(d, c.renderer == d)) { c.renderer = d; app.req_renderer = true; }
+                    const std::string label = std::string(d) == "gpu" ? "gpu (Vulkan, shader filters)" : d;
+                    if (ImGui::Selectable(label.c_str(), c.renderer == d)) { c.renderer = d; app.req_renderer = true; }
                 }
                 ImGui::EndCombo();
             }
             muted("Active: %s", app.active_renderer.c_str());
+            if (app.gpu.ok()) { ImGui::SameLine(); ImGui::PushStyleColor(ImGuiCol_Text, kGood); ImGui::TextUnformatted("· shaders ready"); ImGui::PopStyleColor(); }
         }
         row("VSync", "Waits for the monitor refresh: no tearing, slightly more latency.");
         if (toggle("##vsync", &c.vsync)) { SDL_SetRenderVSync(app.ren, c.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED); dirty = true; }
@@ -475,13 +512,26 @@ void page_settings(App& app) {
     if (begin_rows("graphics")) {
         row("Upscaling filter",
             "Pixel: hard edges. Smooth: bilinear. Sharp: crisp pixels without uneven widths. "
-            "Scale2x/3x/4x: pixel-art upscalers that round off diagonal edges.");
-        static const char* const kFilterNames[] = {"Pixel (nearest)", "Smooth (bilinear)", "Sharp bilinear",
-                                                   "Scale2x", "Scale3x", "Scale4x"};
+            "Scale2x/3x/4x: pixel-art upscalers that round off diagonal edges. "
+            "GPU shaders (gpu renderer, Vulkan): xBR smooths pixel-art edges at full screen resolution, "
+            "AMD FSR 1 upscales with edge-aware sampling and sharpening, CRT imitates a tube TV.");
         if (ImGui::BeginCombo("##filter", kFilterNames[c.filter])) {
             for (int i = 0; i < FILTER_COUNT; i++)
-                if (ImGui::Selectable(kFilterNames[i], c.filter == i)) { c.filter = i; dirty = true; }
+                if (ImGui::Selectable(kFilterNames[i], c.filter == i)) choose_filter(app, i);
             ImGui::EndCombo();
+        }
+        if (filter_needs_gpu(c.filter) && !app.gpu.ok()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
+            ImGui::TextWrapped("Not available: %s", app.gpu_why.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (c.filter == FILTER_FSR) {
+            row("FSR sharpness", "Strength of the RCAS sharpening pass.");
+            dirty |= ImGui::SliderInt("##fsrsharp", &c.fsr_sharpness, 0, 100, "%d%%");
+        }
+        if (c.filter == FILTER_CRT) {
+            row("CRT mask", "Strength of the RGB phosphor pattern.");
+            dirty |= ImGui::SliderInt("##crtmask", &c.crt_mask, 0, 100, "%d%%");
         }
         row("Aspect ratio", "4:3 is how a TV showed the Saturn picture.");
         static const char* const kAspects[] = {"4:3", "Square pixels", "Stretch"};
@@ -499,6 +549,13 @@ void page_settings(App& app) {
         if (ImGui::SliderInt("##vol", &c.volume, 0, 100, "%d%%")) { app.apply_audio_settings(); dirty = true; }
         row("Music", "CD audio tracks.");
         if (ImGui::SliderInt("##mus", &c.music_volume, 0, 100, "%d%%")) { app.apply_audio_settings(); dirty = true; }
+        ImGui::EndTable();
+    }
+
+    section_title(app, "SAVE STATES");
+    if (begin_rows("states")) {
+        row("Resume point", "Leaving a game keeps a save state of that moment; Home then offers Continue.");
+        dirty |= toggle("##autostate", &c.auto_state);
         ImGui::EndTable();
     }
 
@@ -521,10 +578,14 @@ const char* rayman_hint(int a) {
     switch (a) {
     case ACT_UP: case ACT_DOWN: case ACT_LEFT: case ACT_RIGHT: return "Move";
     case ACT_START: return "Pause";
-    case ACT_A: return "Punch (hold to charge)";
+    case ACT_A: return "Action (plant a seed)";
+    case ACT_B: return "Punch (hold to charge)";
     case ACT_C: return "Jump";
     case ACT_MENU: return "Open this menu";
     case ACT_FAST_FORWARD: return "Hold to run faster";
+    case ACT_SAVE_STATE: return "Save a state in the current slot";
+    case ACT_LOAD_STATE: return "Load the current slot";
+    case ACT_MAP: return "Level map";
     default: return "";
     }
 }
@@ -777,13 +838,335 @@ void page_cheats(App& app) {
     ImGui::Dummy(ImVec2(0, 4));
     cheat_card(app, "lives", "Infinite lives", "Losing a life gives it straight back: the counter never goes down.", &c.cheat_lives);
     cheat_card(app, "health", "Infinite health", "Hits never take away hit points.", &c.cheat_health);
-    cheat_card(app, "jump", "Super jump", "Every jump launches Rayman much higher.", &c.cheat_jump);
+    cheat_card(app, "powers", "All powers",
+               "Betilla's powers from the start, kept for good: telescopic fist, hanging on ledges, "
+               "swinging from rings, helicopter hair, running.", &c.cheat_powers);
+    cheat_card(app, "jump", "Super jump", "Every jump launches Rayman higher.", &c.cheat_jump);
     if (c.cheat_jump) {
         ImGui::Indent(16 * app.ui_scale);
-        static const char* const kBoost[] = {"High (about 2.5x)", "Huge (about 5x)"};
-        int b = c.jump_boost >= 3 ? 1 : 0;
-        if (segmented("boost", kBoost, 2, &b, 460 * app.ui_scale)) { c.jump_boost = b ? 3 : 2; c.save(app.cfg_path); }
+        static const char* const kBoost[] = {"1.5x", "2x", "3x"};
+        static const int kPct[] = {150, 200, 300};
+        int b = c.jump_pct >= 300 ? 2 : c.jump_pct >= 200 ? 1 : 0;
+        if (segmented("boost", kBoost, 3, &b, 460 * app.ui_scale)) { c.jump_pct = kPct[b]; c.save(app.cfg_path); }
+        muted("How much faster Rayman leaves the ground. 2x jumps about 2.5 times as high.");
         ImGui::Unindent(16 * app.ui_scale);
+    }
+}
+
+// ---------------------------------------------------------------- save states
+
+// Thumbnail (or an empty frame) fitted into `size`, keeping 4:3.
+void slot_picture(App& app, const App::SlotInfo& si, ImVec2 size) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), rgba(10, 12, 24), 6 * app.ui_scale);
+    if (si.thumb) {
+        dl->AddImageRounded(tex_id(si.thumb), p, ImVec2(p.x + size.x, p.y + size.y), ImVec2(0, 0), ImVec2(1, 1),
+                            IM_COL32_WHITE, 6 * app.ui_scale);
+    } else {
+        const char* t = si.exists ? "(no picture)" : "Empty";
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y - ts.y) * 0.5f), rgba(90, 98, 130), t);
+    }
+    ImGui::Dummy(size);
+}
+
+void page_states(App& app) {
+    Config& c = app.cfg;
+    const float s = app.ui_scale;
+    static int pending_delete = -1;
+    muted("A save state keeps the exact moment of play, anywhere in a level. %s saves and %s loads slot %d.",
+          key_label(c.keys[ACT_SAVE_STATE]).c_str(), key_label(c.keys[ACT_LOAD_STATE]).c_str(), c.state_slot);
+    if (!app.booted) muted("Loading a state starts the game first.");
+
+    // Resume point (automatic)
+    const App::SlotInfo& r = app.slots[0];
+    section_title(app, "RESUME POINT", "Saved automatically when you leave a game (Settings > Save states).");
+    {
+        slot_picture(app, r, ImVec2(160 * s, 112 * s));
+        ImGui::SameLine(0, 16 * s);
+        ImGui::BeginGroup();
+        ImGui::PushFont(app.font_bold, 17.0f);
+        ImGui::TextUnformatted(r.exists ? r.when.c_str() : "None yet");
+        ImGui::PopFont();
+        if (r.exists) muted("%s", r.level.empty() ? "Outside a level" : Mapper::level_title(r.level).c_str());
+        ImGui::BeginDisabled(!r.exists);
+        if (ImGui::Button("Load##r", ImVec2(120 * s, 0))) app.load_state_slot(0);
+        ImGui::EndDisabled();
+        ImGui::EndGroup();
+    }
+
+    section_title(app, "SLOTS", "Click a slot to make it the one the keys use.");
+    const int cols = 4;
+    const float gap = 14 * s;
+    const float cw = (ImGui::GetContentRegionAvail().x - gap * (cols - 1)) / cols;
+    for (int i = 1; i <= kStateSlots; i++) {
+        App::SlotInfo& si = app.slots[i];
+        if ((i - 1) % cols) ImGui::SameLine(0, gap);
+        ImGui::PushID(i);
+        const bool cur = c.state_slot == i;
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(cur ? rgba(44, 40, 30) : kPanel));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 10 * s));
+        ImGui::BeginChild("slot", ImVec2(cw, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+        const float iw = ImGui::GetContentRegionAvail().x;
+        const ImVec2 pic(iw, iw * 0.7f);
+        const ImVec2 pp = ImGui::GetCursorScreenPos();
+        slot_picture(app, si, pic);
+        ImGui::SetCursorScreenPos(pp);
+        if (ImGui::InvisibleButton("pick", pic)) { c.state_slot = i; c.save(app.cfg_path); }
+        if (cur) ImGui::GetWindowDrawList()->AddRect(pp, ImVec2(pp.x + pic.x, pp.y + pic.y), kAccentU, 6 * s, 2.0f * s);
+        ImGui::PushFont(app.font_bold, 16.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, cur ? kAccent : kText);
+        ImGui::Text("Slot %d", i);
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        if (si.exists) {
+            muted("%s", si.when.c_str());
+            muted("%s", si.level.empty() ? "-" : Mapper::level_title(si.level).c_str());
+        } else {
+            muted(" ");
+            muted(" ");
+        }
+        const float bw = (ImGui::GetContentRegionAvail().x - 6 * s * 2) / 3;
+        // narrow cards: keep the three labels whole
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2 * s, ImGui::GetStyle().FramePadding.y));
+        ImGui::BeginDisabled(!app.booted);
+        if (ImGui::Button("Save", ImVec2(bw, 0))) { c.state_slot = i; app.save_state_slot(i); c.save(app.cfg_path); }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 6 * s);
+        ImGui::BeginDisabled(!si.exists);
+        if (ImGui::Button("Load", ImVec2(bw, 0))) { c.state_slot = i; c.save(app.cfg_path); app.load_state_slot(i); }
+        ImGui::SameLine(0, 6 * s);
+        const bool wide = ImGui::CalcTextSize("Delete").x + 4 * s <= bw;
+        if (ImGui::Button(wide ? "Delete" : "Del", ImVec2(bw, 0))) { pending_delete = i; ImGui::OpenPopup("Delete state?"); }
+        ImGui::EndDisabled();
+        ImGui::PopStyleVar();
+        if (ImGui::BeginPopupModal("Delete state?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("  Delete the state in slot %d?  ", pending_delete);
+            ImGui::Dummy(ImVec2(0, 4));
+            if (ImGui::Button("Delete", ImVec2(120 * s, 0))) {
+                app.delete_state_slot(pending_delete);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(120 * s, 0))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+    }
+}
+
+// ---------------------------------------------------------------- maps
+
+// Uploads an RGBA image as a texture, halving it until it fits the renderer.
+SDL_Texture* make_texture(App& app, std::vector<u32> img, int w, int h, int& out_w, int& out_h) {
+    const int max = int(SDL_GetNumberProperty(SDL_GetRendererProperties(app.ren), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 4096));
+    while ((w > max || h > max) && w > 1 && h > 1) {
+        const int nw = w / 2, nh = h / 2;
+        std::vector<u32> half(size_t(nw) * nh);
+        for (int y = 0; y < nh; y++)
+            for (int x = 0; x < nw; x++) half[size_t(y) * nw + x] = img[size_t(y * 2) * w + x * 2];
+        img.swap(half);
+        w = nw;
+        h = nh;
+    }
+    out_w = w;
+    out_h = h;
+    if (w <= 0 || h <= 0) return nullptr;
+    SDL_Texture* t = SDL_CreateTexture(app.ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (!t) return nullptr;
+    SDL_UpdateTexture(t, nullptr, img.data(), w * 4);
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
+    return t;
+}
+
+void level_map_view(App& app) {
+    const float s = app.ui_scale;
+    const bool live = app.view_id.empty();
+    LevelMap& m = live ? app.mapper.map : app.viewed;
+    if (!live && app.viewed.id != app.view_id) {
+        if (!app.viewed.load_png(app.mapper.png_path(app.view_id))) app.viewed.clear();
+        app.viewed.id = app.view_id;
+    }
+
+    // Texture follows the map (re-uploaded only when it changed)
+    const std::string key = (live ? "live:" : "view:") + m.id;
+    if (app.map_tex_id != key || app.map_tex_version != m.version) {
+        if (app.map_tex) SDL_DestroyTexture(app.map_tex);
+        app.map_tex = nullptr;
+        int w = 0, h = 0;
+        std::vector<u32> img = m.flatten(w, h);
+        if (w > 0 && h > 0) app.map_tex = make_texture(app, std::move(img), w, h, app.map_tex_w, app.map_tex_h);
+        if (app.map_tex_id != key) { app.map_zoom = 0; app.map_pan_x = app.map_pan_y = 0; }
+        app.map_tex_id = key;
+        app.map_tex_version = m.version;
+    }
+
+    // Header
+    ImGui::PushFont(app.font_bold, 18.0f);
+    ImGui::TextUnformatted(m.id.empty() ? "Not in a level" : Mapper::level_title(m.id).c_str());
+    ImGui::PopFont();
+    if (!live) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Back to the current level")) app.view_id.clear();
+    }
+    if (m.empty()) {
+        muted("%s", live ? "The map draws itself as you explore a level. Play for a moment, then open it again."
+                         : "This map has not been explored yet.");
+        return;
+    }
+    muted("Explored area %d x %d pixels  ·  mouse wheel zooms, drag to move, right stick pans", m.x1, m.y1);
+
+    // Canvas
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const ImVec2 size(avail.x, std::max(avail.y - 8 * s, 100.0f));
+    ImGui::InvisibleButton("canvas", size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(a, ImVec2(a.x + size.x, a.y + size.y), rgba(8, 10, 20), 8 * s);
+    if (!app.map_tex) return;
+    const float mw = float(m.x1), mh = float(m.y1);  // level pixels (texture may be halved)
+    const float fit = std::min(size.x / mw, size.y / mh);
+    if (app.map_zoom <= 0) app.map_zoom = fit;
+    ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsItemHovered() && io.MouseWheel != 0) {
+        const float old = app.map_zoom;
+        app.map_zoom = std::clamp(app.map_zoom * (io.MouseWheel > 0 ? 1.25f : 0.8f), fit * 0.5f, 8.0f);
+        // keep the point under the mouse in place
+        const float mx = io.MousePos.x - a.x - size.x * 0.5f - app.map_pan_x, my = io.MousePos.y - a.y - size.y * 0.5f - app.map_pan_y;
+        app.map_pan_x -= mx * (app.map_zoom / old - 1.0f);
+        app.map_pan_y -= my * (app.map_zoom / old - 1.0f);
+    }
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+        app.map_pan_x += io.MouseDelta.x;
+        app.map_pan_y += io.MouseDelta.y;
+    }
+    if (app.pad) {
+        const float rx = SDL_GetGamepadAxis(app.pad, SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f;
+        const float ry = SDL_GetGamepadAxis(app.pad, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
+        if (std::fabs(rx) > 0.2f) app.map_pan_x -= rx * 14 * s;
+        if (std::fabs(ry) > 0.2f) app.map_pan_y -= ry * 14 * s;
+        const float lt = SDL_GetGamepadAxis(app.pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 32767.0f;
+        const float rt = SDL_GetGamepadAxis(app.pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 32767.0f;
+        if (rt > 0.3f) app.map_zoom = std::min(app.map_zoom * 1.03f, 8.0f);
+        if (lt > 0.3f) app.map_zoom = std::max(app.map_zoom / 1.03f, fit * 0.5f);
+    }
+    const float z = app.map_zoom;
+    const ImVec2 o(a.x + size.x * 0.5f + app.map_pan_x - mw * z * 0.5f, a.y + size.y * 0.5f + app.map_pan_y - mh * z * 0.5f);
+    dl->PushClipRect(a, ImVec2(a.x + size.x, a.y + size.y), true);
+    dl->AddImage(tex_id(app.map_tex), o, ImVec2(o.x + mw * z, o.y + mh * z));
+    if (live && app.mapper.in_level && app.mapper.cam_valid) {
+        // Camera frame and a pulsing marker on Rayman
+        const Mapper& mp = app.mapper;
+        dl->AddRect(ImVec2(o.x + mp.cam_x * z, o.y + mp.cam_y * z),
+                    ImVec2(o.x + (mp.cam_x + app.s.vdp2.frame_w) * z, o.y + (mp.cam_y + app.s.vdp2.frame_h) * z),
+                    rgba(255, 255, 255, 90), 0, 1.5f * s);
+        const ImVec2 rp(o.x + mp.ray_x * z, o.y + mp.ray_y * z);
+        const float pulse = 0.5f + 0.5f * std::sin(float(ImGui::GetTime()) * 6.0f);
+        dl->AddCircleFilled(rp, (7 + 4 * pulse) * s, rgba(255, 210, 63, int(90 + 80 * pulse)));
+        dl->AddCircleFilled(rp, 5 * s, kAccentU);
+        dl->AddCircle(rp, 5 * s, rgba(26, 22, 8), 0, 2 * s);
+    }
+    dl->PopClipRect();
+}
+
+void world_map_view(App& app) {
+    namespace fs = std::filesystem;
+    const float s = app.ui_scale;
+    if (app.map_thumbs_dirty) {
+        app.map_thumbs_dirty = false;
+        app.mapper.flush();
+        for (auto& [k, t] : app.map_thumbs)
+            if (t) SDL_DestroyTexture(t);
+        app.map_thumbs.clear();
+        for (const Mapper::World& w : Mapper::kWorlds)
+            for (int i = 1; i <= w.maps; i++) {
+                char id[8];
+                std::snprintf(id, sizeof(id), "%s%02d", w.code, i);
+                std::error_code ec;
+                if (!fs::exists(u8_to_path(app.mapper.png_path(id)), ec)) continue;
+                LevelMap lm;
+                if (!lm.load_png(app.mapper.png_path(id))) continue;
+                int mw = 0, mh = 0;
+                std::vector<u32> img = lm.flatten(mw, mh);
+                // shrink to about 240 px wide for the overview
+                const int step = std::max(1, mw / 240);
+                const int tw = std::max(1, mw / step), th = std::max(1, mh / step);
+                std::vector<u32> small(size_t(tw) * th);
+                for (int y = 0; y < th; y++)
+                    for (int x = 0; x < tw; x++) small[size_t(y) * tw + x] = img[size_t(y * step) * mw + x * step];
+                int ow, oh;
+                app.map_thumbs[id] = make_texture(app, std::move(small), tw, th, ow, oh);
+                if (app.map_thumbs[id]) SDL_SetTextureScaleMode(app.map_thumbs[id], SDL_SCALEMODE_LINEAR);
+            }
+    }
+    int explored = 0, total = 0;
+    for (const Mapper::World& w : Mapper::kWorlds) total += w.maps;
+    explored = int(app.map_thumbs.size());
+    muted("%d of %d level maps explored. Pick one to open it.", explored, total);
+
+    const float box_w = 128 * s, box_h = 76 * s, gap = 8 * s;
+    for (const Mapper::World& w : Mapper::kWorlds) {
+        section_title(app, w.name);
+        const float avail = ImGui::GetContentRegionAvail().x;
+        const int per_row = std::max(1, int((avail + gap) / (box_w + gap)));
+        for (int i = 1; i <= w.maps; i++) {
+            char id[8];
+            std::snprintf(id, sizeof(id), "%s%02d", w.code, i);
+            if ((i - 1) % per_row) ImGui::SameLine(0, gap);
+            ImGui::PushID(id);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            auto it = app.map_thumbs.find(id);
+            const bool have = it != app.map_thumbs.end() && it->second;
+            if (ImGui::InvisibleButton("lvl", ImVec2(box_w, box_h)) && have) {
+                app.view_id = (app.mapper.in_level && app.mapper.level == id) ? "" : id;
+                app.viewed.id.clear();
+            }
+            const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + box_w, p.y + box_h), hov ? kPanelHi : kPanel, 6 * s);
+            if (have) {
+                float tw = 0, th = 0;
+                SDL_GetTextureSize(it->second, &tw, &th);
+                const float k = std::min((box_w - 8 * s) / tw, (box_h - 8 * s) / th);
+                const ImVec2 c(p.x + box_w * 0.5f, p.y + box_h * 0.5f);
+                dl->AddImage(tex_id(it->second), ImVec2(c.x - tw * k * 0.5f, c.y - th * k * 0.5f), ImVec2(c.x + tw * k * 0.5f, c.y + th * k * 0.5f));
+            } else {
+                dl->AddText(ImVec2(p.x + box_w * 0.5f - 4 * s, p.y + box_h * 0.5f - 9 * s), rgba(80, 88, 120), "?");
+            }
+            char num[8];
+            std::snprintf(num, sizeof(num), "%d", i);
+            dl->AddRectFilled(ImVec2(p.x + 4 * s, p.y + 4 * s), ImVec2(p.x + 26 * s, p.y + 22 * s), rgba(0, 0, 0, 160), 4 * s);
+            dl->AddText(ImVec2(p.x + 9 * s, p.y + 5 * s), rgba(230, 234, 248), num);
+            if (app.mapper.in_level && app.mapper.level == id) {
+                dl->AddRect(p, ImVec2(p.x + box_w, p.y + box_h), kAccentU, 6 * s, 2.5f * s);
+                dl->AddText(ImVec2(p.x + box_w - 62 * s, p.y + box_h - 20 * s), kAccentU, "you are here");
+            }
+            ImGui::PopID();
+        }
+    }
+}
+
+void page_map(App& app) {
+    static int tab = 0;
+    static const char* const kTabs[] = {"Level map", "World map"};
+    if (!app.view_id.empty()) tab = 0;
+    const int before = tab;
+    segmented("maptab", kTabs, 2, &tab, 360 * app.ui_scale);
+    if (tab == 1 && before != 1) app.map_thumbs_dirty = true;
+    if (tab == 1 && before == 1 && ImGui::IsWindowAppearing()) app.map_thumbs_dirty = true;
+    ImGui::Dummy(ImVec2(0, 4 * app.ui_scale));
+    if (tab == 0) {
+        level_map_view(app);
+    } else {
+        ImGui::BeginChild("worlds", ImVec2(0, 0));
+        world_map_view(app);
+        if (!app.view_id.empty()) tab = 0;
+        ImGui::EndChild();
     }
 }
 
@@ -891,13 +1274,16 @@ void draw_menu(App& app) {
         ImGui::Dummy(ImVec2(0, 14 * s));
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-        ImGui::BeginChild("page", ImVec2(0, 0), 0, app.page == PAGE_HOME ? ImGuiWindowFlags_NoScrollbar : 0);
+        const bool fixed = app.page == PAGE_HOME || app.page == PAGE_MAP;
+        ImGui::BeginChild("page", ImVec2(0, 0), 0, fixed ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0);
         switch (app.page) {
         case PAGE_HOME: page_home(app); break;
         case PAGE_SETTINGS: page_settings(app); break;
         case PAGE_CONTROLS: page_controls(app); break;
         case PAGE_SAVES: page_saves(app); break;
         case PAGE_CHEATS: page_cheats(app); break;
+        case PAGE_STATES: page_states(app); break;
+        case PAGE_MAP: page_map(app); break;
         }
         ImGui::Dummy(ImVec2(0, 20 * s));
         ImGui::EndChild();
@@ -1044,6 +1430,7 @@ void App::ui_frame() {
         cursor_shown = want_cursor;
     }
 
+    refresh_slots();
     if (menu_open || !booted) draw_menu(*this);
     ImDrawList* fg = ImGui::GetForegroundDrawList();
     if (booted && !menu_open && cfg.show_fps) {

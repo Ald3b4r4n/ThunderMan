@@ -26,6 +26,13 @@ struct Saturn {
     void run_frame();
     void start_slave();
 
+    // Save states: the whole machine (CPUs, memories, video, sound, CD drive) as a
+    // byte blob. The backup RAM file is not part of it, so in-game saves survive
+    // loading an older state.
+    std::vector<u8> save_state();
+    bool load_state(const std::vector<u8>& data, std::string& err);
+    static constexpr u32 kStateVersion = 1;
+
     // Memory
     std::vector<u8> bios;    // 512 KB, synthesized: HLE trap stubs only
     std::vector<u8> lwram;   // 1 MB low work RAM

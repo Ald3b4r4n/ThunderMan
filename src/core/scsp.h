@@ -15,6 +15,8 @@
 
 namespace thunder {
 
+class StateIO;
+
 struct Saturn;
 
 class Scsp {
@@ -24,6 +26,7 @@ public:
 
     explicit Scsp(Saturn& s);
     void reset();
+    void sync_state(StateIO& io);
 
     u8* ram() { return ram_.data(); }
     u16 reg_read16(u32 off);

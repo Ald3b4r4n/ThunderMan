@@ -49,6 +49,7 @@ jobs:
           Copy-Item build/_deps/musashi-src/readme.txt dist/$name/licenses/Musashi-readme.txt
           Copy-Item build/_deps/imgui-src/LICENSE.txt dist/$name/licenses/DearImGui-LICENSE.txt
           Copy-Item build/_deps/musashi-src/softfloat/README.txt dist/$name/licenses/SoftFloat-README.txt
+          Copy-Item licenses/*.txt dist/$name/licenses/
           Compress-Archive -Path dist/$name/* -DestinationPath dist/$name.zip -Force
 
       - uses: actions/upload-artifact@v4

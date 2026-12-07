@@ -5,12 +5,15 @@
 
 namespace thunder {
 
+class StateIO;
+
 struct Saturn;
 
 class Vdp2 {
 public:
     explicit Vdp2(Saturn& s);
     void reset();
+    void sync_state(StateIO& io);
 
     u16 reg_read(u32 off);
     void reg_write(u32 off, u16 v);
@@ -24,6 +27,15 @@ public:
 
     void begin_frame();
     void render_line(int y);
+
+    // One normal background layer (0..3) on its own, for the frontend's level map:
+    // frame_w x frame_h RGBA, alpha 0 where the layer is transparent.
+    void render_layer(int n, std::vector<u32>& out);
+    // Integer screen scroll of NBG0/NBG1 (SCXIN/SCYIN), 0 for NBG2/3
+    int scroll_x(int n) const { return n < 2 ? int(regs_[(0x70 + n * 0x10) >> 1] & 0x7FF) : 0; }
+    int scroll_y(int n) const { return n < 2 ? int(regs_[(0x74 + n * 0x10) >> 1] & 0x7FF) : 0; }
+    bool layer_on(int n) const { return (regs_[0x20 >> 1] >> n) & 1; }
+    int layer_prio(int n) const { return n < 4 ? (regs_[(0xF8 + (n >> 1) * 2) >> 1] >> ((n & 1) * 8)) & 7 : 0; }
 
     // Timing state, driven by the scheduler
     int line = 0;

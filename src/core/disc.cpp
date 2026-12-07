@@ -190,4 +190,31 @@ bool Disc::find(const std::string& path, IsoEntry& out) {
     return true;
 }
 
+std::string Disc::file_at(u32 fad) {
+    if (!spans_built_) {
+        spans_built_ = true;
+        IsoEntry r;
+        if (root(r)) {
+            std::vector<std::pair<IsoEntry, std::string>> todo{{r, ""}};
+            while (!todo.empty() && spans_.size() < 10000) {
+                auto [dir, prefix] = todo.back();
+                todo.pop_back();
+                std::vector<IsoEntry> ents;
+                if (!list_dir(dir.lba, dir.size, ents)) continue;
+                for (auto& e : ents) {
+                    if (e.name == "." || e.name == "..") continue;
+                    const std::string p = prefix + "/" + e.name;
+                    if (e.dir) todo.push_back({e, p});
+                    else spans_.push_back({e.lba, (e.size + 2047) / 2048, p});
+                }
+            }
+        }
+    }
+    if (fad < 150) return "";
+    const u32 lba = fad - 150;
+    for (const Span& s : spans_)
+        if (lba >= s.lba && lba < s.lba + std::max<u32>(s.sectors, 1)) return s.path;
+    return "";
+}
+
 }  // namespace thunder

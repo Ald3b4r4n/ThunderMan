@@ -43,6 +43,8 @@ public:
     bool list_dir(u32 lba, u32 size, std::vector<IsoEntry>& out);
     bool root(IsoEntry& out);
     bool find(const std::string& path, IsoEntry& out);
+    // Path of the file ("/JUN/JUN01.DTA") holding the sector at `fad`, "" if none.
+    std::string file_at(u32 fad);
 
 private:
     struct File {
@@ -53,6 +55,9 @@ private:
     std::vector<DiscTrack> tracks_;
     std::vector<std::unique_ptr<File>> files_;
     u32 leadout_fad_ = 0;
+    struct Span { u32 lba, sectors; std::string path; };
+    std::vector<Span> spans_;  // every file on the disc, built on first file_at()
+    bool spans_built_ = false;
     std::FILE* file_for(const std::string& path);
 };
 

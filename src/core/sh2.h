@@ -5,6 +5,8 @@
 
 namespace thunder {
 
+class StateIO;
+
 class Bus;
 
 class Sh2 {
@@ -14,6 +16,7 @@ public:
     Sh2(Bus& bus, const char* name);
 
     void reset(u32 pc, u32 sp);
+    void sync_state(StateIO& io);
     // Runs until at least `cycles` cycles were consumed (or the CPU sleeps).
     void run(s32 cycles);
     void step();

@@ -10,7 +10,7 @@ namespace thunder {
 enum Action : int {
     ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT, ACT_START,
     ACT_A, ACT_B, ACT_C, ACT_X, ACT_Y, ACT_Z, ACT_L, ACT_R,
-    ACT_MENU, ACT_FAST_FORWARD,
+    ACT_MENU, ACT_FAST_FORWARD, ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP,
     ACT_COUNT
 };
 constexpr int kSaturnActions = ACT_MENU;
@@ -24,7 +24,13 @@ constexpr int kPadNone = -1;
 constexpr int kPadLeftTrigger = 100;
 constexpr int kPadRightTrigger = 101;
 
-enum Filter : int { FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP_BILINEAR, FILTER_SCALE2X, FILTER_SCALE3X, FILTER_SCALE4X, FILTER_COUNT };
+enum Filter : int {
+    FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP_BILINEAR, FILTER_SCALE2X, FILTER_SCALE3X, FILTER_SCALE4X,
+    FILTER_XBR, FILTER_FSR, FILTER_CRT,  // GPU shaders: need the "gpu" renderer
+    FILTER_COUNT
+};
+inline bool filter_needs_gpu(int f) { return f >= FILTER_XBR; }
+constexpr int kStateSlots = 8;  // numbered 1..8; 0 is the automatic "resume" state
 enum Aspect : int { ASPECT_4_3, ASPECT_PIXEL, ASPECT_STRETCH, ASPECT_COUNT };
 
 struct Config {
@@ -36,7 +42,7 @@ struct Config {
     int scale = 3;              // window size = 320x224 * scale
     bool fullscreen = false;
     bool vsync = false;         // off: the emulator paces itself at 59.94 Hz
-    std::string renderer = "vulkan";  // SDL render driver name, "" = automatic
+    std::string renderer = "gpu";  // SDL render driver name, "" = automatic. "gpu" = SDL GPU on Vulkan
     bool show_fps = false;
 
     // Graphics
@@ -44,6 +50,8 @@ struct Config {
     int aspect = ASPECT_4_3;
     bool integer_scale = false;
     int scanlines = 0;          // 0..100 %
+    int fsr_sharpness = 80;     // FSR RCAS, 0..100 %
+    int crt_mask = 60;          // CRT aperture mask, 0..100 %
 
     // Audio
     int volume = 100;           // 0..100 %
@@ -59,7 +67,12 @@ struct Config {
     bool cheat_lives = false;
     bool cheat_health = false;
     bool cheat_jump = false;
-    int jump_boost = 2;
+    int jump_pct = 200;         // super jump take-off speed, % (150, 200, 300)
+    bool cheat_powers = false;
+
+    // Save states
+    int state_slot = 1;         // 1..kStateSlots, used by the quick save/load keys
+    bool auto_state = true;     // keep a "resume" state when leaving a game
 
     // Last session (shown on Home)
     std::string last_played;

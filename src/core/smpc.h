@@ -4,6 +4,8 @@
 
 namespace thunder {
 
+class StateIO;
+
 struct Saturn;
 
 // Saturn digital pad buttons (bit = 1 when pressed; inverted when reported).
@@ -17,6 +19,7 @@ class Smpc {
 public:
     explicit Smpc(Saturn& s) : s_(s) {}
     void reset();
+    void sync_state(StateIO& io);
 
     u8 read(u32 off);
     void write(u32 off, u8 v);

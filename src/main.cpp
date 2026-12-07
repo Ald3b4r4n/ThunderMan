@@ -7,6 +7,7 @@
 #include "core/saturn.h"
 #include "core/smpc.h"
 #include "frontend/frontend.h"
+#include "frontend/mapper.h"
 #include <algorithm>
 #include <cstdlib>
 #include <chrono>
@@ -155,6 +156,8 @@ int main(int argc, char** argv) {
             sat->cheats.infinite_lives = cs.find("lives") != std::string::npos;
             sat->cheats.infinite_health = cs.find("health") != std::string::npos;
             sat->cheats.super_jump = cs.find("jump") != std::string::npos;
+            if (cs.find("jump150") != std::string::npos) sat->cheats.jump_pct = 150;
+            sat->cheats.all_powers = cs.find("powers") != std::string::npos;
         }
         auto t0 = std::chrono::steady_clock::now();
         const auto script = parse_input_script(opt.input_script);
@@ -165,16 +168,125 @@ int main(int argc, char** argv) {
             std::string n;
             while (std::getline(ds, n, ',')) if (!n.empty()) dumps.push_back(std::atoi(n.c_str()));
         }
-        for (int f = 0; f < opt.headless_frames; f++) {
+        // Research aid: TM_TRACE_READS=FROM,TO,FILE logs the work RAM addresses the master
+        // CPU reads with byte/word/long loads during frames [FROM,TO], as "pc addr size".
+        std::FILE* reads_out = nullptr;
+        int reads_from = 0, reads_to = -1;
+        if (const char* tr = std::getenv("TM_TRACE_READS")) {
+            char path[1024] = {};
+            if (std::sscanf(tr, "%d,%d,%1023s", &reads_from, &reads_to, path) == 3) reads_out = std::fopen(path, "w");
+        }
+        int cur_frame = 0;
+        if (reads_out) {
+            sat->msh2.trace = [&](Sh2& c, u32 pc, u16 op) {
+                if (cur_frame < reads_from || cur_frame > reads_to) return;
+                const int n = (op >> 8) & 0xF, m = (op >> 4) & 0xF;
+                u32 addr = 0;
+                int size = 0;
+                switch (op >> 12) {
+                case 0x6: if ((op & 0xF) <= 2) { addr = c.r[m]; size = 1 << (op & 3); } break;      // MOV.x @Rm,Rn
+                case 0x5: addr = c.r[m] + (op & 0xF) * 4; size = 4; break;                          // MOV.L @(d,Rm),Rn
+                case 0x8:
+                    if (n == 4) { addr = c.r[m] + (op & 0xF); size = 1; }                            // MOV.B @(d,Rm),R0
+                    else if (n == 5) { addr = c.r[m] + (op & 0xF) * 2; size = 2; }                   // MOV.W @(d,Rm),R0
+                    break;
+                case 0x0: if ((op & 0xF) >= 0xC && (op & 0xF) <= 0xE) { addr = c.r[0] + c.r[m]; size = 1 << ((op & 0xF) - 0xC); } break;
+                case 0xC:
+                    if (n >= 4 && n <= 6) { size = 1 << (n - 4); addr = c.gbr + (op & 0xFF) * size; }  // MOV.x @(d,GBR),R0
+                    else if (n == 0xC) { addr = c.gbr + c.r[0]; size = 1; }                          // TST.B #i,@(R0,GBR)
+                    break;
+                }
+                addr &= 0x07FFFFFF;
+                if (size && addr >= 0x06000000 && addr < 0x06100000) std::fprintf(reads_out, "%08X %08X %d\n", pc, addr, size);
+            };
+        }
+        int first_frame = 0;
+        if (const char* lp = std::getenv("TM_LOAD_STATE")) {  // start from a save state file
+            std::ifstream in(u8_to_path(lp), std::ios::binary);
+            std::vector<u8> blob((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::string e;
+            if (!sat->load_state(blob, e)) { std::fprintf(stderr, "load state failed: %s\n", e.c_str()); return 1; }
+            first_frame = int(sat->frame_count);
+        }
+        // Research aid: TM_SCAN=LO,HI,VALUE,BUTTON (needs TM_LOAD_STATE). For each byte
+        // in [LO,HI) it pokes VALUE, then runs 24 frames with and without BUTTON held and
+        // reports the addresses where pressing the button changes the picture.
+        if (const char* sc = std::getenv("TM_SCAN")) {
+            unsigned lo = 0, hi = 0, val = 0xFF, mask = PAD_A;
+            std::sscanf(sc, "%x,%x,%x,%x", &lo, &hi, &val, &mask);
+            const std::vector<u8> base = sat->save_state();
+            auto run = [&](bool press, int poke) {
+                std::string e;
+                sat->load_state(base, e);
+                for (int k = 0; k < 24; k++) {
+                    if (poke >= 0) sat->bus.write8(u32(poke), u8(val));
+                    sat->smpc.pad[0] = (press && k >= 1 && k < 7) ? u16(mask) : 0;
+                    sat->run_frame();
+                    while (sat->scsp.pull_audio(nullptr, 0)) {}
+                }
+                u64 h = 1469598103934665603ull;
+                for (int y = 0; y < sat->vdp2.frame_h; y++)
+                    for (int x = 0; x < sat->vdp2.frame_w; x++) h = (h ^ sat->vdp2.frame[size_t(y) * Vdp2::kMaxW + x]) * 1099511628211ull;
+                return h;
+            };
+            // A hit changes what the button does, and nothing while the button is idle.
+            const u64 p0 = run(true, -1), i0 = run(false, -1);
+            for (unsigned a = lo; a < hi; a++) {
+                const u64 p = run(true, int(a)), q = run(false, int(a));
+                if (p != p0 && q == i0) std::fprintf(stderr, "scan: %08X reacts\n", a);
+            }
+            return 0;
+        }
+        // TM_MAP_DIR=folder: run the level mapper and write its PNG there (TM_MAP_LEVEL=JUN01
+        // names the level when starting from a state taken inside it).
+        std::unique_ptr<Mapper> mapper;
+        if (const char* md = std::getenv("TM_MAP_DIR")) {
+            mapper = std::make_unique<Mapper>();
+            mapper->dir = md;
+            if (const char* ml = std::getenv("TM_MAP_LEVEL")) { mapper->set_level(ml); mapper->in_level = true; }
+        }
+        for (int f = first_frame; f < opt.headless_frames; f++) {
+            cur_frame = f + 1;
             u16 pad = 0;
             for (auto& p : script) if (f >= p.from && f <= p.to) pad |= p.mask;
             sat->smpc.pad[0] = pad;
+            if (const char* pk = std::getenv("TM_POKE")) {  // ADDR=BYTE,... written every frame
+                std::stringstream ps(pk);
+                std::string item;
+                while (std::getline(ps, item, ',')) {
+                    unsigned addr = 0, val = 0;
+                    if (std::sscanf(item.c_str(), "%x=%x", &addr, &val) == 2) sat->bus.write8(addr, u8(val));
+                }
+            }
             sat->run_frame();
+            if (mapper) {
+                const u64 v = mapper->map.version;
+                mapper->frame(*sat, sat->frame_count);
+                if (std::getenv("TM_MAP_DEBUG") && mapper->map.version != v)
+                    std::fprintf(stderr, "mapcap %d cam=%d,%d ray=%d,%d scroll=%d,%d\n", f + 1, mapper->cam_x, mapper->cam_y,
+                                 mapper->ray_x, mapper->ray_y, sat->vdp2.scroll_x(0), sat->vdp2.scroll_y(0));
+            }
             {
                 static s16 abuf[4096];
                 size_t n;
                 while ((n = sat->scsp.pull_audio(abuf, 2048)) != 0)
                     if (!opt.dump_audio.empty()) audio_rec.insert(audio_rec.end(), abuf, abuf + n * 2);
+            }
+            if (std::getenv("TM_TRACE_FILES")) {  // which disc file each CD read starts in
+                static u32 last = 0;
+                const u32 fad = sat->cd.last_play_start();
+                if (fad != last) {
+                    last = fad;
+                    std::fprintf(stderr, "frame %d: cd read at %u %s\n", f + 1, fad, sat->disc.file_at(fad).c_str());
+                }
+            }
+            if (const char* sp = std::getenv("TM_SAVE_STATE")) {  // FRAME:PATH
+                const char* colon = std::strchr(sp, ':');
+                if (colon && std::atoi(sp) == f + 1) {
+                    const std::vector<u8> blob = sat->save_state();
+                    std::ofstream o(u8_to_path(colon + 1), std::ios::binary);
+                    o.write(reinterpret_cast<const char*>(blob.data()), std::streamsize(blob.size()));
+                }
             }
             if (std::find(dumps.begin(), dumps.end(), f + 1) != dumps.end()) {
                 if (!opt.dump_frame.empty()) write_ppm(*sat, frame_path(opt.dump_frame, f + 1));
@@ -186,6 +298,39 @@ int main(int argc, char** argv) {
                 }
             }
             if (!sat->msh2.enabled) { std::fprintf(stderr, "master CPU halted at frame %d\n", f); break; }
+            // Save state self-test: TM_STATE_TEST=A,B saves at frame A, runs to B, loads
+            // the state, runs to B again and checks the machine ended up identical.
+            if (const char* st = std::getenv("TM_STATE_TEST")) {
+                static int a = -1, b = -1, pass = 0;
+                static std::vector<u8> at_a, at_b;
+                if (a < 0) std::sscanf(st, "%d,%d", &a, &b);
+                if (f + 1 == a && pass == 0) {
+                    at_a = sat->save_state();
+                    std::fprintf(stderr, "state test: saved %zu bytes at frame %d\n", at_a.size(), a);
+                } else if (f + 1 == b && pass == 0) {
+                    at_b = sat->save_state();
+                    std::string e;
+                    if (!sat->load_state(at_a, e)) { std::fprintf(stderr, "state test: load failed: %s\n", e.c_str()); return 1; }
+                    pass = 1;
+                    f = a - 1;
+                } else if (f + 1 == b && pass == 1) {
+                    std::vector<u8> again = sat->save_state();
+                    size_t diff = 0;
+                    while (diff < std::min(again.size(), at_b.size()) && again[diff] == at_b[diff]) diff++;
+                    if (again.size() == at_b.size() && diff == again.size())
+                        std::fprintf(stderr, "state test: OK (frame %d identical after reload)\n", b);
+                    else
+                        std::fprintf(stderr, "state test: MISMATCH at byte %zu of %zu\n", diff, at_b.size());
+                    pass = 2;
+                }
+            }
+        }
+        if (reads_out) std::fclose(reads_out);
+        if (mapper) {
+            mapper->flush();
+            std::fprintf(stderr, "map: level=%s in_level=%d cam=%d,%d ray=%d,%d size=%dx%d\n", mapper->level.c_str(),
+                         int(mapper->in_level), mapper->cam_x, mapper->cam_y, mapper->ray_x, mapper->ray_y, mapper->map.x1,
+                         mapper->map.y1);
         }
         double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::fprintf(stderr,

@@ -12,6 +12,8 @@
 
 namespace thunder {
 
+class StateIO;
+
 struct Saturn;
 class Disc;
 
@@ -26,6 +28,7 @@ public:
 
     CdBlock(Saturn& s, Disc& d) : s_(s), disc_(d) {}
     void reset();
+    void sync_state(StateIO& io);
 
     u16 read16(u32 a);
     u32 read32(u32 a);
@@ -37,6 +40,9 @@ public:
     // Pulls CD-DA samples (interleaved stereo s16). Returns the number of frames written.
     size_t pull_cdda(s16* out, size_t frames);
     size_t cdda_queued() { std::lock_guard<std::mutex> lk(audio_mtx_); return cdda_.size() / 2; }
+
+    // Start of the most recent read/play request (FAD), for the frontend's level tracker
+    u32 last_play_start() const { return play_start_; }
 
     double speed_multiplier = 1.0;  // 1.0 = real 2x drive; higher = faster loading
 

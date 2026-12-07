@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 
 namespace thunder {
 
@@ -33,7 +34,21 @@ void App::show_toast(const std::string& msg, double seconds) {
 
 bool App::create_renderer() {
     const char* want = cfg.renderer.empty() ? nullptr : cfg.renderer.c_str();
-    ren = SDL_CreateRenderer(win, want);
+    if (want && cfg.renderer == "gpu") {
+        // SDL's GPU renderer on Vulkan: the picture shaders are SPIR-V.
+        SDL_PropertiesID p = SDL_CreateProperties();
+        SDL_SetStringProperty(p, SDL_PROP_RENDERER_CREATE_NAME_STRING, "gpu");
+        SDL_SetPointerProperty(p, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, win);
+        SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+        ren = SDL_CreateRendererWithProperties(p);
+        SDL_DestroyProperties(p);
+        if (!ren) {
+            std::fprintf(stderr, "GPU renderer on Vulkan unavailable (%s); trying another GPU driver.\n", SDL_GetError());
+            ren = SDL_CreateRenderer(win, "gpu");
+        }
+    } else {
+        ren = SDL_CreateRenderer(win, want);
+    }
     if (!ren && want) {
         std::fprintf(stderr, "Renderer '%s' unavailable (%s); using automatic.\n", want, SDL_GetError());
         show_toast(std::string("Renderer \"") + want + "\" is not available here; using automatic.", 5.0);
@@ -47,7 +62,15 @@ bool App::create_renderer() {
     const char* name = SDL_GetRendererName(ren);
     active_renderer = name ? name : "?";
     tex_src = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, Vdp2::kMaxW, Vdp2::kMaxH);
-    up_w = up_h = sharp_w = sharp_h = 0;
+    up_w = up_h = sharp_w = sharp_h = fsr_w = fsr_h = 0;
+    gpu_why.clear();
+    if (active_renderer == "gpu") {
+        if (!gpu.init(ren, gpu_why)) std::fprintf(stderr, "GPU shaders unavailable: %s\n", gpu_why.c_str());
+        else if (SDL_GPUDevice* d = gpu.dev) active_renderer = std::string("gpu (") + SDL_GetGPUDeviceDriver(d) + ")";
+    } else {
+        gpu_why = "they need the GPU renderer (Settings > Renderer > gpu)";
+    }
+    gpu_warned = false;
     ImGui_ImplSDL3_InitForSDLRenderer(win, ren);
     ImGui_ImplSDLRenderer3_Init(ren);
     return tex_src != nullptr;
@@ -56,10 +79,13 @@ bool App::create_renderer() {
 void App::destroy_renderer() {
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
+    free_textures();
+    gpu.shutdown();
     if (tex_src) SDL_DestroyTexture(tex_src);
     if (tex_up) SDL_DestroyTexture(tex_up);
     if (tex_sharp) SDL_DestroyTexture(tex_sharp);
-    tex_src = tex_up = tex_sharp = nullptr;
+    if (tex_fsr) SDL_DestroyTexture(tex_fsr);
+    tex_src = tex_up = tex_sharp = tex_fsr = nullptr;
     if (ren) SDL_DestroyRenderer(ren);
     ren = nullptr;
 }
@@ -84,7 +110,8 @@ void App::apply_cheats() {
     s.cheats.infinite_lives = cfg.cheat_lives;
     s.cheats.infinite_health = cfg.cheat_health;
     s.cheats.super_jump = cfg.cheat_jump;
-    s.cheats.jump_boost = cfg.jump_boost;
+    s.cheats.jump_pct = cfg.jump_pct;
+    s.cheats.all_powers = cfg.cheat_powers;
 }
 
 // ---------------------------------------------------------------- session
@@ -105,6 +132,8 @@ bool App::boot_game() {
         show_toast("This disc is " + s.game_id + ", not Rayman (USA) T-17701G: it may not run, and cheats stay off.", 6.0);
     apply_audio_settings();
     apply_cheats();
+    mapper.reset();
+    mapper.set_level("");
     if (audio) {
         SDL_ClearAudioStream(audio);
         SDL_ResumeAudioStreamDevice(audio);
@@ -118,6 +147,9 @@ bool App::boot_game() {
 }
 
 void App::end_session() {
+    // Resume point: where the player was when leaving (not after a crash).
+    if (booted && cfg.auto_state && session_frames > 120 && s.msh2.enabled) save_state_slot(0, true);
+    mapper.flush();
     if (booted && session_frames > 0) {
         const double secs = double(SDL_GetTicksNS() - session_start) / 1e9;
         std::time_t t = std::time(nullptr);
@@ -181,7 +213,14 @@ void App::draw_game() {
     const SDL_FRect src{0, 0, float(w), float(h)};
 
     int filter = cfg.filter;
-    if (w > 352 && filter >= FILTER_SCALE2X) filter = FILTER_SHARP_BILINEAR;  // hi-res modes: skip the CPU scalers
+    if (filter_needs_gpu(filter) && !gpu.ok()) {
+        if (!gpu_warned) {
+            gpu_warned = true;
+            show_toast("xBR, FSR and CRT are off: " + gpu_why, 6.0);
+        }
+        filter = FILTER_SHARP_BILINEAR;
+    }
+    if (w > 352 && filter >= FILTER_SCALE2X && filter <= FILTER_SCALE4X) filter = FILTER_SHARP_BILINEAR;  // hi-res: skip CPU scalers
 
     auto ensure = [&](SDL_Texture*& t, int& tw, int& th, int nw, int nh, SDL_TextureAccess acc) {
         if (t && tw == nw && th == nh) return;
@@ -209,6 +248,41 @@ void App::draw_game() {
         SDL_RenderTexture(ren, tex_src, &src, nullptr);
         SDL_SetRenderTarget(ren, nullptr);
         SDL_RenderTexture(ren, tex_sharp, nullptr, &dst);
+        break;
+    }
+    case FILTER_XBR:
+    case FILTER_CRT: {
+        SDL_GPURenderState* st = filter == FILTER_XBR ? gpu.xbr : gpu.crt;
+        const GpuFilters::Params p{{float(Vdp2::kMaxW), float(Vdp2::kMaxH), float(w), float(h)},
+                                   {dst.w, dst.h, dst.h / float(h), filter == FILTER_CRT ? cfg.crt_mask / 100.0f : 0.0f}};
+        gpu.set(st, p);
+        SDL_SetTextureScaleMode(tex_src, SDL_SCALEMODE_NEAREST);
+        SDL_SetGPURenderState(ren, st);
+        SDL_RenderTexture(ren, tex_src, &src, &dst);
+        SDL_SetGPURenderState(ren, nullptr);
+        break;
+    }
+    case FILTER_FSR: {
+        // EASU upscales into a texture the size of the output, RCAS sharpens it onto the screen.
+        const int tw = std::max(1, int(dst.w)), th = std::max(1, int(dst.h));
+        ensure(tex_fsr, fsr_w, fsr_h, tw, th, SDL_TEXTUREACCESS_TARGET);
+        if (!tex_fsr) { SDL_RenderTexture(ren, tex_src, &src, &dst); break; }
+        SDL_SetTextureScaleMode(tex_src, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureScaleMode(tex_fsr, SDL_SCALEMODE_NEAREST);
+        const GpuFilters::Params pe{{float(Vdp2::kMaxW), float(Vdp2::kMaxH), float(w), float(h)},
+                                    {float(tw), float(th), float(th) / float(h), 0.0f}};
+        gpu.set(gpu.easu, pe);
+        SDL_SetRenderTarget(ren, tex_fsr);
+        SDL_SetGPURenderState(ren, gpu.easu);
+        SDL_RenderTexture(ren, tex_src, &src, nullptr);
+        SDL_SetGPURenderState(ren, nullptr);
+        SDL_SetRenderTarget(ren, nullptr);
+        const float stops = (100 - cfg.fsr_sharpness) / 50.0f;  // 100% -> 0 stops (strongest)
+        const GpuFilters::Params pr{{float(tw), float(th), float(tw), float(th)}, {float(tw), float(th), 1.0f, stops}};
+        gpu.set(gpu.rcas, pr);
+        SDL_SetGPURenderState(ren, gpu.rcas);
+        SDL_RenderTexture(ren, tex_fsr, nullptr, &dst);
+        SDL_SetGPURenderState(ren, nullptr);
         break;
     }
     default: {
@@ -282,6 +356,27 @@ u16 read_input(App& app) {
     return b;
 }
 
+void set_menu(App& app, bool open);
+
+// Save state / load state / map hotkeys (keyboard or controller)
+void hotkey(App& app, int action) {
+    switch (action) {
+    case ACT_SAVE_STATE:
+        if (app.booted) app.save_state_slot(app.cfg.state_slot);
+        break;
+    case ACT_LOAD_STATE:
+        app.load_state_slot(app.cfg.state_slot);
+        break;
+    case ACT_MAP:
+        if (!app.booted) break;
+        if (app.menu_open && app.page == PAGE_MAP) { set_menu(app, false); break; }
+        set_menu(app, true);
+        app.page = PAGE_MAP;
+        app.view_id.clear();
+        break;
+    }
+}
+
 void set_menu(App& app, bool open) {
     if (!app.booted) { app.menu_open = true; return; }
     if (open == app.menu_open) return;
@@ -319,6 +414,7 @@ int run_sdl(Saturn& s, Options& opt) {
     if (opt.scale_set) app.cfg.scale = opt.scale;
     if (opt.fullscreen) app.cfg.fullscreen = true;
     s.backup_lib.set_path(path_to_u8(u8_to_path(app.saves_dir()) / "backup_internal.tmbk"));
+    app.mapper.dir = path_to_u8(u8_to_path(app.saves_dir()) / "maps");
 
     const std::string title = std::string("ThunderMan ") + TM_VERSION;
     app.win = SDL_CreateWindow(title.c_str(), 320 * app.cfg.scale, 224 * app.cfg.scale, SDL_WINDOW_RESIZABLE);
@@ -383,6 +479,9 @@ int run_sdl(Saturn& s, Options& opt) {
                     set_menu(app, !app.menu_open);
                 } else if (int(e.key.scancode) == app.cfg.keys[ACT_FAST_FORWARD]) {
                     app.fast = true;
+                } else {
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP})
+                        if (int(e.key.scancode) == app.cfg.keys[a]) hotkey(app, a);
                 }
                 break;
             case SDL_EVENT_KEY_UP:
@@ -391,6 +490,9 @@ int run_sdl(Saturn& s, Options& opt) {
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 if (int(e.gbutton.button) == app.cfg.pad[ACT_MENU]) set_menu(app, !app.menu_open);
                 else if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = true;
+                else
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP})
+                        if (int(e.gbutton.button) == app.cfg.pad[a]) hotkey(app, a);
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = false;
@@ -436,6 +538,23 @@ int run_sdl(Saturn& s, Options& opt) {
             if (app.booted) app.end_session();
             app.boot_game();
         }
+        if (const char* raw = std::getenv("TM_UI_RAW_STATE"); raw && app.booted && app.session_frames == 0) {
+            // Dev hook: start from a raw core state (as written by headless TM_SAVE_STATE)
+            std::ifstream in(u8_to_path(raw), std::ios::binary);
+            std::vector<u8> blob((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::string err;
+            if (!s.load_state(blob, err)) std::fprintf(stderr, "TM_UI_RAW_STATE: %s\n", err.c_str());
+            if (const char* ml = std::getenv("TM_MAP_LEVEL")) {  // the level the raw state is in
+                app.mapper.reset();
+                app.mapper.set_level(ml);
+                app.mapper.in_level = true;
+            }
+        }
+        if (app.load_after_boot >= 0) {
+            const int slot = app.load_after_boot;
+            app.load_after_boot = -1;
+            if (app.booted) app.load_state_slot(slot);
+        }
 
         // Emulation
         const bool emulate = app.booted && !app.menu_open;
@@ -445,6 +564,7 @@ int run_sdl(Saturn& s, Options& opt) {
             s.smpc.pad[0] = read_input(app);
             s.run_frame();
             app.session_frames++;
+            app.mapper.frame(s, s.frame_count);
             if (!s.msh2.enabled) {
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThunderMan",
                                          "The emulated CPU stopped (see the console log for details).", app.win);

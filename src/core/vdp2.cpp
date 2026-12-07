@@ -358,6 +358,19 @@ void Vdp2::draw_sprite(int y, Pixel* out) {
     }
 }
 
+void Vdp2::render_layer(int n, std::vector<u32>& out) {
+    const int W = frame_w, H = frame_h;
+    out.assign(size_t(W) * H, 0);
+    if (n < 0 || n > 3 || !display_on()) return;
+    std::vector<Pixel> line(kMaxW);
+    for (int y = 0; y < H; y++) {
+        draw_nbg(n, y, line.data());
+        u32* o = &out[size_t(y) * W];
+        for (int x = 0; x < W; x++)
+            if (line[x].prio) o[x] = line[x].rgb | 0xFF000000u;
+    }
+}
+
 void Vdp2::render_line(int y) {
     if (y >= frame_h || y >= kMaxH) return;
     lines_rendered++;

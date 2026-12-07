@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.0 - 2026-12-07
+
+GPU shader filters, save states, level and world maps, more cheats.
+
+- GPU filters: xBR (level 2), AMD FSR 1 (EASU upscaling + RCAS sharpening, with a
+  sharpness setting) and CRT (scanlines + aperture mask, with a mask strength
+  setting). They run as Vulkan shaders through SDL's GPU renderer, which is now the
+  default renderer ("gpu"); 0.4 settings that used "vulkan" move to it. Without
+  Vulkan the picture falls back to sharp bilinear.
+- Save states: the whole machine (both SH-2s, SCU, SMPC, CD block, VDP1, VDP2, SCSP
+  and the 68000) is saved and restored exactly. 8 slots with pictures on the new
+  Save states page, F5 / F9 to save / load the current slot.
+- Resume point: leaving a game stores the exact moment; Home then offers
+  **Continue**, which boots the disc and puts you back there. Can be turned off.
+- Maps: the level map is drawn from the game's background layer while you play
+  (zoom, pan, camera rectangle and a Rayman marker); the world map groups every
+  level seen so far by world. M opens it. Maps are kept as PNG files in
+  `saves\maps`.
+- Cheats: **All powers** (telescopic fist, hanging on ledges, swinging from rings,
+  helicopter hair, running, from the start and kept for good) and a 1.5x choice for
+  super jump (now 1.5x / 2x / 3x take-off speed).
+- Controls: Rayman punches with Saturn **B**, not A. The default Xbox layout now puts
+  punch on X and Saturn A (action, e.g. planting a seed) on B; 0.4 settings that
+  still had the old default are swapped automatically. Labels fixed.
+- New hotkeys can be rebound for keyboard and controller: save state, load state,
+  map.
+- Headless development hooks: `TM_STATE_TEST`, `TM_LOAD_STATE`, `TM_SAVE_STATE`,
+  `TM_MAP_DIR`, `TM_TRACE_FILES`, `TM_POKE`, `TM_SCAN`, `TM_TRACE_READS`.
+
 ## 0.4.0 - 2026-12-07
 
 Launcher and in-game menu, Xbox controller support, cheats and picture options.

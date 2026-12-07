@@ -5,12 +5,15 @@
 
 namespace thunder {
 
+class StateIO;
+
 struct Saturn;
 
 class Vdp1 {
 public:
     explicit Vdp1(Saturn& s);
     void reset();
+    void sync_state(StateIO& io);
 
     u16 reg_read(u32 off);
     void reg_write(u32 off, u16 v);

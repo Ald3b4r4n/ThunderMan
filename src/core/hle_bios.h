@@ -9,6 +9,8 @@
 
 namespace thunder {
 
+class StateIO;
+
 struct Saturn;
 class Sh2;
 
@@ -21,6 +23,7 @@ public:
     // Loads IP.BIN + the first-read file and points the master CPU at it.
     bool boot(std::string& err);
     void trap(Sh2& cpu, u16 op);
+    void sync_state(StateIO& io);
 
     // Address of the stub for service `id`
     static u32 stub_addr(int id) { return 0x00000800u + u32(id) * 8; }
