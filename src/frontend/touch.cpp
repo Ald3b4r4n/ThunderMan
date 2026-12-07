@@ -239,6 +239,9 @@ int TouchHud::action_at(float x, float y) const {
 void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
     const float x = f.x * ww_, y = f.y * wh_;
     if (type == SDL_EVENT_FINGER_UP || type == SDL_EVENT_FINGER_CANCELED) {
+        // MAP: a short press opens the map, a long one (handled while drawing) toggles the minimap
+        auto it = fingers_.find(f.fingerID);
+        if (it != fingers_.end() && it->second.owner == kMap && !map_hold_done_ && type == SDL_EVENT_FINGER_UP) map_tap_ = true;
         fingers_.erase(f.fingerID);
         return;
     }
@@ -254,10 +257,18 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
         haptic_ = true;
         return;
     }
+    if (map_on_ && in_circle(map_, x, y, 1.35f)) {  // tap or hold, decided on release
+        fingers_[f.fingerID] = {x, y, kMap};
+        map_hold_ = 0;
+        map_hold_done_ = false;
+        haptic_ = true;
+        anim_tap_[5] = 1.0f;
+        return;
+    }
     // Taps
     bool* const taps[6] = {&menu_tap_, &display_tap_, &fast_tap_, &save_tap_, &load_tap_, &map_tap_};
     const Circle* const tc[6] = {&menu_, &display_, &fast_, &save_, &load_, &map_};
-    const bool shown[6] = {true, true, true, quick_, quick_, map_on_};
+    const bool shown[6] = {true, true, true, quick_, quick_, false};  // MAP is handled above
     for (int i = 0; i < 6; i++)
         if (shown[i] && in_circle(*tc[i], x, y, 1.35f)) {
             *taps[i] = true;
@@ -384,6 +395,20 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         anim_[i] += (target - anim_[i]) * k;
     }
     for (float& t : anim_tap_) t = std::max(0.0f, t - dt * 5.0f);
+    // MAP held: after half a second the minimap is switched on or off
+    constexpr float kMapHold = 0.5f;
+    bool map_held = false;
+    for (const auto& [id, fg] : fingers_)
+        if (fg.owner == kMap) map_held = true;
+    if (map_held && !map_hold_done_) {
+        map_hold_ += dt;
+        if (map_hold_ >= kMapHold) {
+            map_hold_done_ = true;
+            minimap_tap_ = true;
+            haptic_ = true;
+            anim_tap_[5] = 1.0f;
+        }
+    }
     auto anim = [&](u16 bit) { return anim_[bit_index(bit)]; };
     auto text = [&](const char* s, float x, float y, float size, ImU32 col) {
         const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s);
@@ -498,6 +523,11 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         dl->AddPolyline(pts, 8, icon, t, ImDrawFlags_Closed);
         dl->AddLine(pts[1], pts[6], icon, t * 0.8f);
         dl->AddLine(pts[2], pts[5], icon, t * 0.8f);
+        if (map_held && !map_hold_done_ && map_hold_ > 0.1f) {  // the hold filling up
+            const float a0 = -kPi * 0.5f, a1 = a0 + 2 * kPi * std::min(1.0f, map_hold_ / kMapHold);
+            dl->PathArcTo(ImVec2(map_.x, map_.y), map_.r * 1.12f, a0, a1, 40);
+            dl->PathStroke(p.c(255, 210, 63, 0.95f), std::max(2.0f, map_.r * 0.12f));
+        }
         dl->AddCircleFilled(ImVec2(map_.x + s * 0.05f, map_.y - s * 0.1f), s * 0.26f, p.c(255, 210, 63, 0.95f), 16);
         text("MAP", map_.x, map_.y + map_.r * 1.45f, map_.r * 0.5f, p.c(226, 226, 255, 0.9f));
     }

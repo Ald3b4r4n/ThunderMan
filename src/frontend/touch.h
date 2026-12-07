@@ -37,7 +37,8 @@ public:
     bool take_fast() { return take(fast_tap_); }
     bool take_save() { return take(save_tap_); }   // quick save to the current slot
     bool take_load() { return take(load_tap_); }   // quick load of the current slot
-    bool take_map() { return take(map_tap_); }     // open the level map
+    bool take_map() { return take(map_tap_); }     // open the level map (a tap on MAP)
+    bool take_minimap() { return take(minimap_tap_); }  // minimap on / off (MAP held)
     bool take_haptic() { return take(haptic_); }  // something was just pressed
     bool rewind_held() const;                      // a finger is on the rewind button
     // Outcome of a quick save (`save`) or quick load, shown on its button for a
@@ -62,7 +63,7 @@ public:
 private:
     struct Circle { float x, y, r; };
     struct Pill { float x, y, w, h; };
-    enum Owner { kNone, kDpad, kActions, kPills, kRewind };
+    enum Owner { kNone, kDpad, kActions, kPills, kRewind, kMap };
     struct Finger { float x, y; Owner owner; };
 
     static bool take(bool& f) { const bool t = f; f = false; return t; }
@@ -89,7 +90,9 @@ private:
     // Input
     std::map<SDL_FingerID, Finger> fingers_;
     bool menu_tap_ = false, display_tap_ = false, fast_tap_ = false, save_tap_ = false, load_tap_ = false, map_tap_ = false,
-         haptic_ = false;
+         haptic_ = false, minimap_tap_ = false;
+    float map_hold_ = 0;             // seconds the MAP button has been held
+    bool map_hold_done_ = false;     // the hold already toggled the minimap
     u16 held_ = 0, prev_held_ = 0;
 
     // Editor

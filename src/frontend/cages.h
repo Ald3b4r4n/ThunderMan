@@ -21,6 +21,15 @@ struct Cage {
     bool open = false;   // the player has broken it
 };
 
+// Other things worth finding on a map, also read from the level files
+enum MarkKind : int { MARK_PHOTO, MARK_MAGICIAN, MARK_EXIT, MARK_KINDS };
+struct Landmark {
+    std::string map;     // "JUN02"
+    int kind = MARK_EXIT;
+    int x = 0, y = 0;    // middle of it, in level pixels
+};
+const char* mark_name(int kind);  // "Photographer (checkpoint)", ...
+
 struct CageLevel {
     const char* name;    // "Pink Plant Woods"
     const char* world;   // "JUN"
@@ -35,6 +44,7 @@ struct CageTracker {
     std::vector<CageLevel> levels;  // the 17 levels with cages, in game order
     bool scanned = false;           // cage positions read from the disc
     bool known = false;             // progress read from the game's memory
+    std::vector<Landmark> marks;    // photographers, magicians and exit signs of every map
 
     CageTracker();
     void scan(Disc& disc);          // once per disc

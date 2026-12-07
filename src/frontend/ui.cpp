@@ -852,9 +852,10 @@ void page_home(App& app) {
     if (segmented("filter", kFilterShort, FILTER_COUNT, &fsel)) choose_filter(app, fsel);
     if (filter_needs_gpu(c.filter) && !app.gpu.ok()) muted("Shaders unavailable: %s", app.gpu_why.c_str());
     if (!app.touch_ui)
-        muted("%s  save state  ·  %s  load  ·  %s  map  ·  %s  rewind  ·  %s  screenshot  ·  slot %d",
+        muted("%s  save state  ·  %s  load  ·  %s  map  ·  %s  minimap  ·  %s  rewind  ·  %s  screenshot  ·  slot %d",
               key_label(c.keys[ACT_SAVE_STATE]).c_str(), key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(),
-              key_label(c.keys[ACT_REWIND]).c_str(), key_label(c.keys[ACT_SCREENSHOT]).c_str(), c.state_slot);
+              key_label(c.keys[ACT_MINIMAP]).c_str(), key_label(c.keys[ACT_REWIND]).c_str(), key_label(c.keys[ACT_SCREENSHOT]).c_str(),
+              c.state_slot);
 
     // Action buttons, bottom right
     const ImVec2 play_size(270 * s, 74 * s);
@@ -1004,8 +1005,10 @@ void page_settings(App& app) {
         if (toggle("##vsync", &c.vsync)) { SDL_SetRenderVSync(app.ren, c.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED); dirty = true; }
         row("Show FPS", "Frame counter in the corner while playing.");
         dirty |= toggle("##fps", &c.show_fps);
-        row("Minimap", "The level map in the top right corner while playing: Rayman, the camera and the cages, "
-                       "live. A tap or a click on it opens the map page.");
+        row("Minimap", "The level map in the top right corner while playing: Rayman, the camera, the cages, the "
+                       "photographers, the magician and the exit, live. A tap or a click on it opens the map page. "
+                       "N (or the button bound in Controls) shows or hides it while playing; on the touch controls, "
+                       "hold the MAP button.");
         dirty |= toggle("##minimap", &c.minimap);
         if (c.minimap) {
             row("Minimap size", "How much of the picture it takes.");
@@ -1120,6 +1123,7 @@ const char* rayman_hint(int a) {
     case ACT_MAP: return "Level map";
     case ACT_REWIND: return "Hold to go back in time";
     case ACT_SCREENSHOT: return "Save the picture as a PNG";
+    case ACT_MINIMAP: return "Show or hide the minimap";
     default: return "";
     }
 }
@@ -1573,6 +1577,52 @@ void draw_cage_icon(ImDrawList* dl, ImVec2 c, float r, bool open, float alpha) {
     for (int i = -1; i <= 1; i++) dl->AddLine(ImVec2(c.x + i * w * 0.5f, c.y - h), ImVec2(c.x + i * w * 0.5f, c.y + h), bar, t * 0.8f);
 }
 
+// Photographer: a camera. Magician: a pointed hat. Exit: "!".
+void draw_mark_icon(ImDrawList* dl, ImVec2 c, float r, int kind, float alpha) {
+    const ImU32 white = rgba(250, 250, 255, int(255 * alpha));
+    const float t = std::max(1.2f, r * 0.16f);
+    if (kind == MARK_PHOTO) {
+        dl->AddCircleFilled(c, r, rgba(40, 110, 200, int(230 * alpha)), 20);
+        dl->AddRectFilled(ImVec2(c.x - r * 0.55f, c.y - r * 0.3f), ImVec2(c.x + r * 0.55f, c.y + r * 0.42f), white, r * 0.1f);
+        dl->AddRectFilled(ImVec2(c.x - r * 0.2f, c.y - r * 0.5f), ImVec2(c.x + r * 0.2f, c.y - r * 0.28f), white);
+        dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.06f), r * 0.22f, rgba(40, 110, 200, int(255 * alpha)), 12);
+    } else if (kind == MARK_MAGICIAN) {
+        dl->AddCircleFilled(c, r, rgba(130, 60, 200, int(230 * alpha)), 20);
+        dl->AddTriangleFilled(ImVec2(c.x, c.y - r * 0.62f), ImVec2(c.x - r * 0.38f, c.y + r * 0.3f), ImVec2(c.x + r * 0.38f, c.y + r * 0.3f), white);
+        dl->AddLine(ImVec2(c.x - r * 0.6f, c.y + r * 0.36f), ImVec2(c.x + r * 0.6f, c.y + r * 0.36f), white, t);
+        dl->AddCircleFilled(ImVec2(c.x + r * 0.05f, c.y - r * 0.08f), r * 0.1f, rgba(255, 214, 90, int(255 * alpha)), 8);
+    } else {
+        dl->AddCircleFilled(c, r, rgba(225, 90, 40, int(230 * alpha)), 20);
+        dl->AddLine(ImVec2(c.x, c.y - r * 0.55f), ImVec2(c.x, c.y + r * 0.15f), white, std::max(1.5f, r * 0.24f));
+        dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.45f), std::max(1.0f, r * 0.14f), white, 8);
+    }
+    dl->AddCircle(c, r, rgba(10, 8, 24, int(200 * alpha)), 20, std::max(1.0f, r * 0.1f));
+}
+
+// What the map's landmarks are: one icon and name per kind found in it
+void marks_legend(App& app, const LevelMap& m) {
+    const CageTracker& ct = app.mapper.cages;
+    int n[MARK_KINDS] = {};
+    for (const Landmark& lm : ct.marks)
+        if (lm.map == m.id) n[lm.kind]++;
+    if (!n[MARK_PHOTO] && !n[MARK_MAGICIAN] && !n[MARK_EXIT]) return;
+    const float s = app.ui_scale, r = 8 * s;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    bool first = true;
+    for (int k = 0; k < MARK_KINDS; k++) {
+        if (!n[k]) continue;
+        if (!first) ImGui::SameLine(0, 18 * s);
+        first = false;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetTextLineHeight();
+        draw_mark_icon(dl, ImVec2(p.x + r, p.y + h * 0.5f), r, k, 1.0f);
+        ImGui::Dummy(ImVec2(r * 2 + 6 * s, h));
+        ImGui::SameLine(0, 0);
+        if (n[k] > 1) muted("%s x%d", mark_name(k), n[k]);
+        else muted("%s", mark_name(k));
+    }
+}
+
 // The cages of the level shown: freed count, then one chip per cage. A chip opens the
 // map it is in, centred on it.
 void cage_panel(App& app, const LevelMap& m) {
@@ -1677,6 +1727,7 @@ void level_map_view(App& app) {
     else muted("Explored area %d x %d pixels (drawn by an older version: the whole map replaces it next time you enter "
                "this level)", m.x1, m.y1);
     cage_panel(app, m);
+    if (whole) marks_legend(app, m);
 
     // Canvas
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -1724,6 +1775,15 @@ void level_map_view(App& app) {
     dl->PushClipRect(a, ImVec2(a.x + size.x, a.y + size.y), true);
     dl->AddImage(tex_id(app.map_tex), o, ImVec2(o.x + mw * z, o.y + mh * z));
     if (whole) {
+        // Photographers, magicians and exit signs
+        for (const Landmark& lm : app.mapper.cages.marks) {
+            if (lm.map != m.id) continue;
+            const ImVec2 cp(o.x + lm.x * z, o.y + lm.y * z);
+            const float r = 10 * s;
+            draw_mark_icon(dl, cp, r, lm.kind, 1.0f);
+            if (ImGui::IsMouseHoveringRect(ImVec2(cp.x - r, cp.y - r), ImVec2(cp.x + r, cp.y + r)))
+                ImGui::SetTooltip("%s", mark_name(lm.kind));
+        }
         // Cages in this map: closed ones pulse
         if (const CageLevel* lv = app.mapper.cages.level_of(m.id)) {
             const float pulse = 0.5f + 0.5f * std::sin(float(ImGui::GetTime()) * 5.0f);
@@ -2507,6 +2567,7 @@ void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     Mapper& mp = app.mapper;
     LevelMap& m = mp.map;
     if (!app.cfg.minimap || !mp.in_level || !mp.cam_valid || !mp.full || m.empty() || m.id != mp.level) return;
+    if (!app.s.vdp2.display_on()) return;  // loading: the picture is blank
     const SDL_FRect pic = app.game_rect;
     if (pic.w < 96 || pic.h < 96) return;
     const float mw = float(m.x1 - m.x0), mh = float(m.y1 - m.y0);
@@ -2541,7 +2602,11 @@ void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     static const float kShare[3] = {0.20f, 0.28f, 0.36f};
     const float box_w = pic.w * kShare[std::clamp(app.cfg.minimap_size, 0, 2)], box_h = pic.h * 0.45f;
     const float sw = float(std::max(app.s.vdp2.frame_w, 1)), sh = float(std::max(app.s.vdp2.frame_h, 1));
-    const float zmin = std::min(box_w / (5 * sw), box_h / (5 * sh));
+    static const float kScreens = [] {  // TM_MINIMAP_SCREENS: test hook for the follow mode
+        const char* e = std::getenv("TM_MINIMAP_SCREENS");
+        return e ? std::clamp(float(std::atof(e)), 1.0f, 20.0f) : 5.0f;
+    }();
+    const float zmin = std::min(box_w / (kScreens * sw), box_h / (kScreens * sh));
     const float z = std::max(std::min(box_w / mw, box_h / mh), zmin);
     const float vw = std::min(box_w, mw * z), vh = std::min(box_h, mh * z);
     float vx = float(mp.ray_x) - vw / z * 0.5f, vy = float(mp.ray_y) - vh / z * 0.5f;
@@ -2566,6 +2631,10 @@ void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     // Camera frame
     fg->AddRect(at(float(mp.cam_x), float(mp.cam_y)), at(float(mp.cam_x) + sw, float(mp.cam_y) + sh),
                 rgba(255, 255, 255, 140), 0, 1.2f * s);
+    // Photographers, magicians and exit signs
+    const float mr = std::clamp(6 * s * std::sqrt(z / 0.3f), 3.5f * s, 8 * s);
+    for (const Landmark& lm : ct.marks)
+        if (lm.map == m.id) draw_mark_icon(fg, at(float(lm.x), float(lm.y)), mr, lm.kind, 0.95f);
     // Cages of this map: closed ones pulse
     const CageLevel* lv = ct.scanned ? ct.level_of(m.id) : nullptr;
     const float t = float(ImGui::GetTime());

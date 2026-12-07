@@ -534,6 +534,11 @@ void hotkey(App& app, int action) {
     case ACT_SCREENSHOT:
         app.take_screenshot();
         break;
+    case ACT_MINIMAP:
+        app.cfg.minimap = !app.cfg.minimap;
+        app.cfg.save(app.cfg_path);
+        app.show_toast(app.cfg.minimap ? "Minimap on" : "Minimap off", 1.5);
+        break;
     case ACT_MAP:
         if (!app.booted) break;
         if (app.menu_open && app.page == PAGE_MAP) { set_menu(app, false); break; }
@@ -774,7 +779,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 } else if (int(e.key.scancode) == app.cfg.keys[ACT_FAST_FORWARD]) {
                     app.fast = true;
                 } else {
-                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT})
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT, ACT_MINIMAP})
                         if (int(e.key.scancode) == app.cfg.keys[a]) hotkey(app, a);
                 }
                 break;
@@ -786,7 +791,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 if (int(e.gbutton.button) == app.cfg.pad[ACT_MENU]) set_menu(app, !app.menu_open);
                 else if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = true;
                 else
-                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT})
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT, ACT_MINIMAP})
                         if (int(e.gbutton.button) == app.cfg.pad[a]) hotkey(app, a);
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -806,6 +811,7 @@ int run_sdl(Saturn& s, Options& opt) {
         if (app.touch.take_menu()) set_menu(app, true);
         if (app.touch.take_fast()) app.fast = !app.fast;
         if (app.touch.take_map() && app.booted) hotkey(app, ACT_MAP);
+        if (app.touch.take_minimap() && app.booted) hotkey(app, ACT_MINIMAP);
         // Quick save / load buttons: the button shows how it went, and the phone confirms it
         for (const bool save : {true, false}) {
             if (!(save ? app.touch.take_save() : app.touch.take_load()) || !app.booted) continue;

@@ -55,7 +55,7 @@ Menu pages:
 |---|---|
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete |
-| Map | The whole map of the level being played (zoom, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map) and the world map with every map drawn so far and the cages of each level |
+| Map | The whole map of the level being played (zoom, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians and exit signs, and the world map with every map drawn so far and the cages of each level |
 | Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
@@ -103,7 +103,12 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
   whole map with Rayman moving on it live, the part of the level on screen and the
   map's cages, with the level's cage count under it. A long level shows the part
   around Rayman. A click or a tap on it opens the map page. Settings > Display >
-  Minimap turns it off or changes its size.
+  Minimap turns it off or changes its size; **N** (or a controller button bound in
+  Controls) shows or hides it while playing, and so does holding the touch **MAP**
+  button for half a second.
+- The map and the minimap also mark the photographers (checkpoints, blue camera),
+  the magician who opens a bonus level (purple hat) and the exit sign at the end of
+  each map (orange "!"). They come from the disc's level files too.
 - **Backspace** (hold) rewinds: the last 20 seconds of play are kept (10 to 60 in
   Settings > Play) and the game runs backwards, twice as fast, while you hold it.
   A fall into a pit is undone in a second. Rewind can be turned off in Settings.
@@ -156,7 +161,8 @@ F11 or Alt+Enter toggles fullscreen.
    small buttons on their own), opacity, lighting, height, vibration and a
    drag-and-drop layout editor are in Settings > Touch controls. The Back button
    opens the menu. The **MAP** button (after quick load) opens the level map with
-   its cages; it can be turned off in Settings > Touch controls. Screenshots
+   its cages; held for half a second it shows or hides the minimap. It can be turned
+   off in Settings > Touch controls. Screenshots
    (Home > Screenshot in the in-game menu) go to the phone's gallery, in
    Pictures/ThunderMan.
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 - 2026-12-07
+
+Landmarks on the maps, and the minimap on a key.
+
+- The level map and the minimap mark the photographers (checkpoints), the magician
+  who opens a bonus level and the exit sign at the end of each map, read from the
+  disc's level files like the cages (Candy Chateau included). The map page lists
+  the kinds found in the map shown, with a tooltip on each marker.
+- Minimap on / off while playing: N on the keyboard (a new Minimap action, which a
+  controller button can be bound to in Controls), or hold the touch MAP button for
+  half a second (a ring fills while it is held; a short tap still opens the map).
+  A message says which way it went, and the choice is saved.
+- The minimap hides while the game's picture is off (loading).
+- Checked: on a map wider than the corner the minimap follows Rayman and scrolls
+  with him (TM_MINIMAP_SCREENS sets how many screens it shows, for tests).
+
 ## 1.2.0 - 2026-12-07
 
 A live minimap while playing.

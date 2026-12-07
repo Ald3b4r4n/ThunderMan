@@ -18,10 +18,16 @@ constexpr u32 kMapsPerWorld = 0x0608F234; // nb_levels_in_world[8]
 constexpr u32 kBonusBits = 0x060AC2C0;    // save_zone: 32 bytes (256 object bits) per map
 
 constexpr int kTypeCage = 58;             // object type of a cage
+constexpr int kTypePhoto = 21;            // the photographer: touching him sets the checkpoint
+constexpr int kTypeMagician = 5;          // the magician: he opens a bonus level
+constexpr int kTypeSign = 42;             // the "!" sign at the end of a map
 constexpr int kObjSize = 0x70;
-// The cage's object position is the top left of its sprite box; the box is centred
-// on offset_bx and stands on offset_by. The cage itself is about 60 dots tall.
+// An object's position is the top left of its sprite box; the box is centred on
+// offset_bx and stands on offset_by. The cage itself is about 60 dots tall.
 constexpr int kCageHalfHeight = 30;
+constexpr int kMarkHalfHeight = 26;
+// The photographer's file entry has no offset_by: his box is the usual size
+constexpr int kDefaultFeet = 96;
 
 // Maps per world as the game counts them for its bonus bits
 constexpr int kWorldMaps[6] = {21, 18, 13, 13, 12, 4};
@@ -55,6 +61,15 @@ std::string map_id(const char* world, int n) {
 
 }  // namespace
 
+const char* mark_name(int kind) {
+    switch (kind) {
+    case MARK_PHOTO: return "Photographer (checkpoint)";
+    case MARK_MAGICIAN: return "Magician (bonus level)";
+    case MARK_EXIT: return "Exit sign (end of the map)";
+    default: return "";
+    }
+}
+
 bool CageLevel::contains(const std::string& id) const { return map_number(id) > 0; }
 
 int CageLevel::map_number(const std::string& id) const {
@@ -74,46 +89,65 @@ void CageTracker::scan(Disc& disc) {
     if (!disc.root(root)) return;
     std::vector<IsoEntry> top;
     if (!disc.list_dir(root.lba, root.size, top)) return;
+    marks.clear();
     std::vector<u8> buf;
-    for (CageLevel& lv : levels) {
-        lv.cages.clear();
-        auto dir = std::find_if(top.begin(), top.end(), [&](const IsoEntry& e) { return e.dir && e.name == lv.world; });
-        if (dir == top.end()) continue;
-        std::vector<IsoEntry> files;
-        if (!disc.list_dir(dir->lba, dir->size, files)) continue;
-        for (int m = lv.first; m <= lv.last; m++) {
-            const std::string id = map_id(lv.world, m);
-            auto f = std::find_if(files.begin(), files.end(), [&](const IsoEntry& e) {
-                return e.name.size() >= 9 && e.name.compare(0, 9, id + ".DTA") == 0;
-            });
-            if (f == files.end() || f->size < 16) continue;
-            // The file is a memory image: object list pointer, object count, then the
-            // objects. Only the sectors holding the list are read.
-            buf.assign(2048, 0);
-            if (!disc.read_user(f->lba, buf.data())) continue;
-            const u32 ptr = (u32(buf[0]) << 24) | (u32(buf[1]) << 16) | (u32(buf[2]) << 8) | buf[3];
-            const int count = buf[4];
-            if ((ptr & 0xF) != 0 || (ptr >> 24) != 0) continue;
-            const size_t need = std::min<size_t>(0x10 + size_t(count) * kObjSize, f->size);
-            const size_t sectors = (need + 2047) / 2048;
-            buf.resize(sectors * 2048);
-            bool ok = true;
-            for (size_t i = 1; i < sectors && ok; i++) ok = disc.read_user(u32(f->lba + i), buf.data() + i * 2048);
-            if (!ok) continue;
-            for (int i = 0; i < count; i++) {
-                const size_t o = 0x10 + size_t(i) * kObjSize;
-                if (o + kObjSize > need) break;
-                const u8* r = &buf[o];
-                if (r[0x63] != kTypeCage) continue;
+    std::string dir_name;
+    std::vector<IsoEntry> files;
+    // Reads one map's object list: cages go to `lv`, the rest to the landmarks.
+    auto scan_map = [&](const char* world, int m, CageLevel* lv) {
+        if (dir_name != world) {
+            dir_name = world;
+            files.clear();
+            auto dir = std::find_if(top.begin(), top.end(), [&](const IsoEntry& e) { return e.dir && e.name == world; });
+            if (dir == top.end() || !disc.list_dir(dir->lba, dir->size, files)) files.clear();
+        }
+        const std::string id = map_id(world, m);
+        auto f = std::find_if(files.begin(), files.end(), [&](const IsoEntry& e) {
+            return e.name.size() >= 9 && e.name.compare(0, 9, id + ".DTA") == 0;
+        });
+        if (f == files.end() || f->size < 16) return;
+        // The file is a memory image: object list pointer, object count, then the
+        // objects. Only the sectors holding the list are read.
+        buf.assign(2048, 0);
+        if (!disc.read_user(f->lba, buf.data())) return;
+        const u32 ptr = (u32(buf[0]) << 24) | (u32(buf[1]) << 16) | (u32(buf[2]) << 8) | buf[3];
+        const int count = buf[4];
+        if ((ptr & 0xF) != 0 || (ptr >> 24) != 0) return;
+        const size_t need = std::min<size_t>(0x10 + size_t(count) * kObjSize, f->size);
+        const size_t sectors = (need + 2047) / 2048;
+        buf.resize(sectors * 2048);
+        bool ok = true;
+        for (size_t i = 1; i < sectors && ok; i++) ok = disc.read_user(u32(f->lba + i), buf.data() + i * 2048);
+        if (!ok) return;
+        for (int i = 0; i < count; i++) {
+            const size_t o = 0x10 + size_t(i) * kObjSize;
+            if (o + kObjSize > need) break;
+            const u8* r = &buf[o];
+            const int type = r[0x63];
+            const int x = s16((r[0x1C] << 8) | r[0x1D]) + r[0x52];
+            const int feet = s16((r[0x1E] << 8) | r[0x1F]) + (r[0x53] ? r[0x53] : kDefaultFeet);
+            if (type == kTypeCage && lv) {
                 Cage c;
                 c.map = id;
                 c.index = i;
-                c.x = s16((r[0x1C] << 8) | r[0x1D]) + r[0x52];
+                c.x = x;
                 c.y = s16((r[0x1E] << 8) | r[0x1F]) + r[0x53] - kCageHalfHeight;
-                lv.cages.push_back(c);
+                lv->cages.push_back(c);
+            } else if (type == kTypePhoto || type == kTypeMagician || type == kTypeSign) {
+                Landmark lm;
+                lm.map = id;
+                lm.kind = type == kTypePhoto ? MARK_PHOTO : type == kTypeMagician ? MARK_MAGICIAN : MARK_EXIT;
+                lm.x = x;
+                lm.y = feet - kMarkHalfHeight;
+                marks.push_back(lm);
             }
         }
+    };
+    for (CageLevel& lv : levels) {
+        lv.cages.clear();
+        for (int m = lv.first; m <= lv.last; m++) scan_map(lv.world, m, &lv);
     }
+    for (int m = 1; m <= kWorldMaps[5]; m++) scan_map("CAK", m, nullptr);  // Candy Chateau: no cages
 }
 
 void CageTracker::clear_progress() {

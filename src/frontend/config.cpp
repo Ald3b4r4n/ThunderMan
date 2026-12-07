@@ -21,7 +21,7 @@ const ActionInfo kActions[ACT_COUNT] = {
     {"L", "l", PAD_L}, {"R", "r", PAD_R},
     {"Menu", "menu", 0}, {"Fast forward", "fast_forward", 0},
     {"Save state", "save_state", 0}, {"Load state", "load_state", 0}, {"Map", "map", 0},
-    {"Rewind", "rewind", 0}, {"Screenshot", "screenshot", 0},
+    {"Rewind", "rewind", 0}, {"Screenshot", "screenshot", 0}, {"Minimap", "minimap", 0},
 };
 
 std::string pad_to_string(int b) {
@@ -69,7 +69,7 @@ void Config::default_keys() {
         SDL_SCANCODE_Q, SDL_SCANCODE_W,
         SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB,
         SDL_SCANCODE_F5, SDL_SCANCODE_F9, SDL_SCANCODE_M,
-        SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_F12,
+        SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_F12, SDL_SCANCODE_N,
     };
     std::copy(k, k + ACT_COUNT, keys);
 }
@@ -94,6 +94,7 @@ void Config::default_pad() {
         kPadNone,                          // map: menu, or bind it
         SDL_GAMEPAD_BUTTON_LEFT_STICK,     // Rewind <- left stick click
         kPadNone,                          // screenshot: menu, or bind it
+        kPadNone,                          // minimap on / off: bind it
     };
     std::copy(p, p + ACT_COUNT, pad);
 }
