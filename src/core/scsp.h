@@ -48,6 +48,7 @@ public:
     u64 m68k_cycles = 0;
     u64 samples_generated = 0;
     u64 cdda_frames = 0, cdda_underruns = 0;
+    u64 key_ons = 0;
     int dsp_program_steps() const { return dsp_.last_step + 1; }
 
 private:
@@ -59,6 +60,7 @@ private:
         EgState state = EG_OFF;
         bool backwards = false;
         bool looped = false;
+        bool key = false;    // latched KYONB from the last KYONEX
         u8 lfo_phase = 0;
         u32 lfo_count = 0;
         s16 last_out = 0;

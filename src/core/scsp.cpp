@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 
 extern "C" {
 #include "m68k.h"
@@ -160,11 +161,25 @@ void Scsp::dma() {
     raise(4);
 }
 
+// KYONEX applies KYONB to every slot, but a slot only keys on or off when its
+// latched key state changes. A one-shot sample that reached its end stays keyed
+// on (silent) until the driver keys it off, so key-ons aimed at other slots must
+// not replay it.
 void Scsp::key_on_off() {
     for (int i = 0; i < 32; i++) {
         Slot& sl = slots_[i];
         const bool kyonb = (sreg(i, 0) & 0x0800) != 0;
-        if (kyonb && (sl.state == EG_OFF || sl.state == EG_RELEASE)) {
+        if (kyonb == sl.key) continue;
+        sl.key = kyonb;
+        if (kyonb) {
+            if (log_enabled(LogCat::Scsp)) {
+                const u16 w0 = sreg(i, 0);
+                TM_LOG(Scsp, "t=%u KEYON slot %2d (state %d) SA=%05X LSA=%04X LEA=%04X LP=%d 8B=%d AR=%d RR=%d TL=%d OCT=%d FNS=%03X DISDL=%d",
+                       sample_counter_, i, int(sl.state), ((w0 & 0xF) << 16) | sreg(i, 1), sreg(i, 2), sreg(i, 3),
+                       (w0 >> 5) & 3, (w0 >> 4) & 1, sreg(i, 4) & 0x1F, sreg(i, 5) & 0x1F, sreg(i, 6) & 0xFF,
+                       (sreg(i, 8) >> 11) & 0xF, sreg(i, 8) & 0x3FF, (sreg(i, 11) >> 13) & 7);
+            }
+            key_ons++;
             sl.phase = 0;
             sl.backwards = false;
             sl.looped = false;
@@ -174,7 +189,7 @@ void Scsp::key_on_off() {
                 sl.env = 0;
                 sl.state = EG_DECAY1;
             }
-        } else if (!kyonb && sl.state != EG_OFF && sl.state != EG_RELEASE) {
+        } else if (sl.state != EG_OFF) {
             sl.state = EG_RELEASE;
         }
     }
@@ -457,7 +472,9 @@ void Scsp::run_samples(int samples) {
     const size_t queued = s_.cd.cdda_queued();
     if (!cd_primed_ && queued >= 588 * 2) cd_primed_ = true;
     if (cd_primed_ && queued == 0) cd_primed_ = false;
-    const size_t got = cd_primed_ ? s_.cd.pull_cdda(cd, size_t(samples)) : 0;
+    size_t got = cd_primed_ ? s_.cd.pull_cdda(cd, size_t(samples)) : 0;
+    static const bool mute_cd = std::getenv("TM_MUTE_CDDA") != nullptr;  // debugging aid
+    if (mute_cd) got = 0;
     if (cd_primed_ && got < size_t(samples)) cdda_underruns++;
     cdda_frames += got;
 

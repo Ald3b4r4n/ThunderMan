@@ -182,9 +182,9 @@ int main(int argc, char** argv) {
             (unsigned long long)sat->cd.commands, (unsigned long long)sat->cd.sectors_read,
             (unsigned long long)sat->vdp1.commands_drawn, sat->vdp2.display_on(), sat->vdp2.frame_w,
             sat->vdp2.frame_h, (unsigned long long)sat->bus.unmapped_accesses);
-        std::fprintf(stderr, "scsp: samples=%llu cdda_frames=%llu cdda_underruns=%llu 68k_cycles=%llu dsp_steps=%d\n",
+        std::fprintf(stderr, "scsp: samples=%llu cdda_frames=%llu cdda_underruns=%llu 68k_cycles=%llu dsp_steps=%d key_ons=%llu\n",
             (unsigned long long)sat->scsp.samples_generated, (unsigned long long)sat->scsp.cdda_frames,
-            (unsigned long long)sat->scsp.cdda_underruns, (unsigned long long)sat->scsp.m68k_cycles, sat->scsp.dsp_program_steps());
+            (unsigned long long)sat->scsp.cdda_underruns, (unsigned long long)sat->scsp.m68k_cycles, sat->scsp.dsp_program_steps(), (unsigned long long)sat->scsp.key_ons);
         if (!opt.dump_audio.empty()) {
             std::ofstream o(u8_to_path(opt.dump_audio), std::ios::binary);
             const u32 data = u32(audio_rec.size() * 2);
@@ -210,6 +210,10 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "\nvdp1 display fb nonzero=%zu draw fb nonzero=%zu  cram nonzero=%zu  plotted=%llu clipped=%llu\nvdp1 cmds:",
                          nz, dz, cz, (unsigned long long)sat->vdp1.pixels_plotted, (unsigned long long)sat->vdp1.pixels_clipped);
             for (int i = 0; i < 16; i++) std::fprintf(stderr, " %X=%llu", i, (unsigned long long)sat->vdp1.cmd_counts[i]);
+            if (const char* sf = std::getenv("TM_DUMP_SOUND_RAM")) {
+                std::ofstream o(sf, std::ios::binary);
+                o.write(reinterpret_cast<const char*>(sat->scsp.ram()), 0x80000);
+            }
             if (const char* vf = std::getenv("TM_DUMP_VDP2_VRAM")) {
                 std::ofstream o(vf, std::ios::binary);
                 o.write(reinterpret_cast<const char*>(sat->vdp2.vram()), 0x80000);

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 - 2026-12-06
+
+- SCSP key on/off is now edge-triggered per slot. KYONEX applies to all 32 slots, and
+  a one-shot sample that reached its end used to be replayed whenever the driver keyed
+  on a different slot. This caused the glitchy, doubled footstep sounds. In a test run
+  through the first level, clipped samples in the 80-90 s section fell from 49 to 1.
+- Headless debugging aids: `TM_MUTE_CDDA` (record sound effects without CD music),
+  `TM_DUMP_SOUND_RAM`, and a key-on counter in the SCSP statistics.
+
 ## 0.3.0 - 2026-12-06
 
 Accuracy fixes for the graphics and sound problems seen in the first levels.
