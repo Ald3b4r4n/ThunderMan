@@ -172,6 +172,7 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
             std::isdigit(u8(f[8])) && std::isdigit(u8(f[9]))) {
             set_level(f.substr(5, 5));
             in_level = true;
+            level_since = frame_no;
             cam_valid = false;
         } else if (!level.empty() && f.size() > 5 && f.compare(1, 3, level, 0, 3) == 0) {
             // more files from the same world (graphics, sounds): still the same level

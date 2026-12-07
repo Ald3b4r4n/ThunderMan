@@ -58,16 +58,24 @@ private:
         bool cc;       // color calculation enabled for this pixel
         u8 ratio;      // 0..31
     };
+    // Window 0 and 1 on one line
+    struct Windows {
+        bool on[2] = {};
+        int xs[2] = {}, xe[2] = {};
+        bool area(u8 ctl, int x, u8 sprite_win) const;  // inside this control byte's window area?
+    };
     u16 reg(u32 off) const { u32 i = (off & 0x1FE) >> 1; return i < 0x90 ? regs_[i] : 0; }
     u32 cram_color(u32 index) const;
+    Windows line_windows(int y) const;
     void draw_nbg(int n, int y, Pixel* out);
-    void draw_sprite(int y, Pixel* out);
+    // Sprite layer; `win`: sprite window dots, `shadow`: priority of shadow dots (0 = none)
+    void draw_sprite(int y, Pixel* out, u8* win, u8* shadow);
 
     Saturn& s_;
     std::vector<u8> vram_;
     std::vector<u8> cram_;
     u16 regs_[0x90]{};
-    bool warned_rbg_ = false, warned_win_ = false;
+    bool warned_rbg_ = false;
 };
 
 }  // namespace thunder

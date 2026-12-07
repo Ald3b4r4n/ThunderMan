@@ -20,6 +20,8 @@ namespace thunder {
 namespace {
 
 constexpr Uint64 kFrameNs = 16683333;  // 59.94 Hz
+constexpr int kRewindEvery = 2;         // frames between rewind steps; going back pops one per frame
+constexpr u64 kAutosaveFrames = 60 * 60 * 5;  // resume point refreshed every 5 minutes of play
 
 // TM_UI_EVENTS: scripted finger input for desktop tests, counted in loop
 // iterations. Events are separated by ';', fields by ':' (x, y: 0..1):
@@ -195,6 +197,10 @@ bool App::boot_game() {
     }
     booted = true;
     menu_open = false;
+    rewind.clear();
+    rewind_tick = 0;
+    rewinding = false;
+    last_hp = last_lives = -1;
     session_start = SDL_GetTicksNS();
     session_frames = 0;
     cfg.save(cfg_path);
@@ -218,6 +224,8 @@ void App::end_session() {
     }
     booted = false;
     play_seconds = 0;
+    rewind.clear();
+    rewinding = false;
     if (audio) {
         SDL_PauseAudioStreamDevice(audio);
         SDL_ClearAudioStream(audio);
@@ -249,6 +257,47 @@ void App::open_disc_dialog() {
             a->dialog_done = true;
         },
         this, win, filters, 1, start_dir.empty() ? nullptr : start_dir.c_str(), false);
+}
+
+int App::rewind_left_frames() const { return int(rewind.steps()) * kRewindEvery; }
+
+void App::rumble(int strength) {
+    if (std::getenv("TM_FRAME_LOG")) std::fprintf(stderr, "rumble: %d frame %llu\n", strength, (unsigned long long)s.frame_count);
+    if (!cfg.rumble) return;
+    if (pad && !touch.used) {
+        if (strength >= 2) SDL_RumbleGamepad(pad, 0xFFFF, 0xFFFF, 450);
+        else SDL_RumbleGamepad(pad, 0x5000, 0xB000, 140);
+        return;
+    }
+#if defined(__ANDROID__)
+    if (strength >= 2) android::haptic_event(380, 255);
+    else android::haptic_event(70, 170);
+#endif
+}
+
+void App::take_screenshot() {
+    if (!booted) return;
+    const int w = s.vdp2.frame_w, h = s.vdp2.frame_h;
+    std::time_t t = std::time(nullptr);
+    char stamp[64];
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", std::localtime(&t));
+    namespace fs = std::filesystem;
+    const fs::path dir = u8_to_path(saves_dir()) / "screenshots";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    fs::path p = dir / (std::string("ThunderMan_") + stamp + ".png");
+    for (int i = 2; fs::exists(p, ec) && i < 100; i++) p = dir / (std::string("ThunderMan_") + stamp + "_" + std::to_string(i) + ".png");
+    SDL_Surface* sf = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_ABGR8888, s.vdp2.frame.data(), Vdp2::kMaxW * 4);
+    const bool ok = sf && SDL_SavePNG(sf, path_to_u8(p).c_str());
+    if (sf) SDL_DestroySurface(sf);
+    if (!ok) { show_toast("Could not save the screenshot"); return; }
+#if defined(__ANDROID__)
+    if (android::publish_picture(path_to_u8(p), path_to_u8(p.filename()))) {
+        show_toast("Screenshot saved to Pictures/ThunderMan", 2.5);
+        return;
+    }
+#endif
+    show_toast("Screenshot saved: " + path_to_u8(p.filename()), 2.5);
 }
 
 // ---------------------------------------------------------------- video
@@ -419,6 +468,20 @@ void App::layout_touch() {
 
 namespace {
 
+// A frontend hotkey held right now, on the keyboard or the controller
+bool action_held(App& app, int a) {
+    const Config& c = app.cfg;
+    const bool* ks = SDL_GetKeyboardState(nullptr);
+    if (c.keys[a] > 0 && c.keys[a] < SDL_SCANCODE_COUNT && ks[c.keys[a]]) return true;
+    if (SDL_Gamepad* pad = app.pad) {
+        const int p = c.pad[a];
+        if (p == kPadLeftTrigger) return SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000;
+        if (p == kPadRightTrigger) return SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000;
+        if (p >= 0) return SDL_GetGamepadButton(pad, SDL_GamepadButton(p));
+    }
+    return false;
+}
+
 u16 read_input(App& app) {
     const Config& c = app.cfg;
     u16 b = 0;
@@ -460,6 +523,9 @@ void hotkey(App& app, int action) {
         break;
     case ACT_LOAD_STATE:
         app.load_state_slot(app.cfg.state_slot);
+        break;
+    case ACT_SCREENSHOT:
+        app.take_screenshot();
         break;
     case ACT_MAP:
         if (!app.booted) break;
@@ -590,6 +656,7 @@ int run_sdl(Saturn& s, Options& opt) {
     const std::vector<ScriptedFinger> scripted = parse_ui_events(std::getenv("TM_UI_EVENTS"));
     const bool scroll_log = std::getenv("TM_SCROLL_LOG") != nullptr;  // menu scroll position, each loop
     const bool touch_log = std::getenv("TM_TOUCH_LOG") != nullptr;
+    const bool frame_log = std::getenv("TM_FRAME_LOG") != nullptr;
     u16 logged_bits = 0;
     if (const char* ed = std::getenv("TM_UI_EDIT_AT"); ed && std::atoi(ed) == 0) { app.touch_edit = true; app.touch.edit_begin(app.cfg); }
 
@@ -695,7 +762,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 } else if (int(e.key.scancode) == app.cfg.keys[ACT_FAST_FORWARD]) {
                     app.fast = true;
                 } else {
-                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP})
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT})
                         if (int(e.key.scancode) == app.cfg.keys[a]) hotkey(app, a);
                 }
                 break;
@@ -707,7 +774,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 if (int(e.gbutton.button) == app.cfg.pad[ACT_MENU]) set_menu(app, !app.menu_open);
                 else if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = true;
                 else
-                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP})
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT})
                         if (int(e.gbutton.button) == app.cfg.pad[a]) hotkey(app, a);
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -795,7 +862,26 @@ int run_sdl(Saturn& s, Options& opt) {
         // Emulation
         const bool emulate = app.booted && !app.menu_open;
         const Uint64 frame_t0 = SDL_GetTicksNS();
-        if (emulate) {
+        const bool want_rewind = emulate && app.cfg.rewind && !app.rewind.empty() &&
+                                 (action_held(app, ACT_REWIND) || (app.touch_visible() && app.touch.rewind_held()));
+        if (want_rewind) {
+            // Going back: one kept step per frame (kRewindEvery times real speed), no sound
+            if (!app.rewinding) {
+                app.rewinding = true;
+                app.fast = false;
+                if (app.audio) SDL_ClearAudioStream(app.audio);
+            }
+            std::string err;
+            if (app.rewind.pop(app.scratch_state)) s.load_state(app.scratch_state, err, false);
+            while (s.scsp.pull_audio(abuf, 2048)) {}
+            app.last_hp = app.last_lives = -1;
+            app.rewind_tick = 0;
+        } else if (emulate) {
+            if (app.rewinding) {
+                app.rewinding = false;
+                // Back before the level the map is following started: wait for the next level load
+                if (s.frame_count < app.mapper.level_since) app.mapper.reset();
+            }
             app.apply_cheats();
             u16 pad_bits = read_input(app);
             if (app.touch_visible()) {
@@ -833,8 +919,56 @@ int run_sdl(Saturn& s, Options& opt) {
             } else {
                 while (s.scsp.pull_audio(abuf, 2048)) {}
             }
+
+            // Vibration on a hit or a lost life (Rayman's own counters)
+            if (s.cheats.active && s.msh2.enabled) {
+                const int hp = s8(s.bus.read8(Cheats::kHitPoints)), lives = s16(s.bus.read16(Cheats::kLives));
+                if (app.last_lives >= 0 && lives == app.last_lives - 1) app.rumble(2);
+                else if (app.last_hp > 0 && hp == app.last_hp - 1) app.rumble(1);
+                app.last_hp = hp;
+                app.last_lives = lives;
+            }
+
+            // Rewind steps and run-ahead both start from a state of this frame
+            const bool rewind_step = app.cfg.rewind && ++app.rewind_tick >= kRewindEvery;
+            const int ahead = app.fast ? 0 : std::clamp(app.cfg.run_ahead, 0, 1);
+            if ((rewind_step || ahead > 0) && s.msh2.enabled) {
+                app.scratch_state = s.save_state();
+                if (ahead > 0) {
+                    // Run-ahead: show the picture of a frame or two later, made with the
+                    // input of now, then go back. The game reacts that much sooner.
+                    for (int i = 0; i < ahead; i++) {
+                        s.run_frame();
+                        while (s.scsp.pull_audio(abuf, 2048)) {}
+                    }
+                    const int fw = s.vdp2.frame_w, fh = s.vdp2.frame_h;
+                    app.scratch_frame.assign(s.vdp2.frame.begin(), s.vdp2.frame.begin() + size_t(fh) * Vdp2::kMaxW);
+                    std::string err;
+                    s.load_state(app.scratch_state, err, false);
+                    std::copy(app.scratch_frame.begin(), app.scratch_frame.end(), s.vdp2.frame.begin());
+                    s.vdp2.frame_w = fw;
+                    s.vdp2.frame_h = fh;
+                }
+                if (rewind_step) {
+                    app.rewind_tick = 0;
+                    app.rewind.max_steps = size_t(std::max(app.cfg.rewind_seconds, 5) * 60 / kRewindEvery);
+#if defined(__ANDROID__)
+                    app.rewind.budget = size_t(256) << 20;
+#else
+                    app.rewind.budget = size_t(512) << 20;
+#endif
+                    app.rewind.push(app.scratch_state);
+                }
+            }
+
+            // Resume point every few minutes, in case the app is killed or crashes
+            if (app.cfg.auto_state && app.session_frames % kAutosaveFrames == 0 && s.msh2.enabled) app.save_state_slot(0, true);
         }
 
+        if (frame_log && app.booted)  // TM_FRAME_LOG: emulated frame and Rayman's position, each loop
+            std::fprintf(stderr, "frame: loop %d frame %llu x %d y %d rewind %zu steps %.1f MB%s\n", loop_no,
+                         (unsigned long long)s.frame_count, int(s16(s.bus.read16(Cheats::kRayX))), int(s16(s.bus.read16(Cheats::kRayY))),
+                         app.rewind.steps(), app.rewind.bytes() / 1048576.0, app.rewinding ? " rewinding" : "");
         const Uint64 emu_t1 = SDL_GetTicksNS();
         // Video: game frame (frozen while the menu is open), then the UI on top
         SDL_SetRenderDrawColor(app.ren, 0, 0, 0, 255);

@@ -110,16 +110,21 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
     const float sb = std::clamp(win.y + win.h - (safe.y + safe.h), 0.0f, H * 0.2f);
 
     const float k = std::clamp(c.touch_size, 60, 140) / 100.0f;
+    // Each group's own size, on top of the overall one
+    const float kd = std::clamp(c.touch_size_dpad, 60, 160) / 100.0f;
+    const float ka = std::clamp(c.touch_size_actions, 60, 160) / 100.0f;
+    const float ks = std::clamp(c.touch_size_small, 60, 160) / 100.0f;
     const float m = H * 0.035f;                          // margin
     const float D = std::min(H * 0.40f * k, H * 0.50f);  // D-pad and action ring diameter
-    const float R = D * 0.5f;
-    const float pw = D * 0.52f, ph = std::max(D * 0.17f, H * 0.06f);  // L / R / START pills
+    const float Rd = std::min(D * kd, H * 0.62f) * 0.5f, Ra = std::min(D * ka, H * 0.62f) * 0.5f;
+    const float Rmax = std::max(Rd, Ra);
+    const float pw = D * 0.52f * ks, ph = std::max(D * 0.17f, H * 0.06f) * ks;  // L / R / START pills
     const float strip = ph + H * 0.045f;                 // band under the picture for START
-    const float ru = H * 0.042f * std::min(k, 1.2f);     // round utility buttons
+    const float ru = H * 0.042f * std::min(k, 1.2f) * ks;  // round utility buttons
 
     // The picture takes the biggest rectangle of its aspect ratio between the two
     // clusters and above the START strip.
-    const float x0 = sl + m + D + m, x1 = W - (sr + m + D + m);
+    const float x0 = sl + m + Rd * 2 + m, x1 = W - (sr + m + Ra * 2 + m);
     const float y0 = st, y1 = H - sb - strip;
     float gw = std::max(x1 - x0, 1.0f), gh = std::max(y1 - y0, 1.0f);
     if (aspect > 0) {
@@ -131,35 +136,34 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
     if (split_) {
         picture_ = {(x0 + x1 - gw) * 0.5f, y0 + (y1 - y0 - gh) * 0.5f, gw, gh};
         // Clusters in the middle of the side bands
-        dx = std::max((sl + picture_.x) * 0.5f, sl + m + R);
-        rx = std::min((picture_.x + picture_.w + W - sr) * 0.5f, W - sr - m - R);
+        dx = std::max((sl + picture_.x) * 0.5f, sl + m + Rd);
+        rx = std::min((picture_.x + picture_.w + W - sr) * 0.5f, W - sr - m - Ra);
     } else {
         picture_ = {win.x, win.y, W, H};
-        dx = sl + m + R + H * 0.02f;
-        rx = W - sr - m - R - H * 0.02f;
+        dx = sl + m + Rd + H * 0.02f;
+        rx = W - sr - m - Ra - H * 0.02f;
     }
-    const float ph_room = st + H * 0.16f + ph + R;
+    const float ph_room = st + H * 0.16f + ph + Rmax;
     float cy = H * 0.60f + H * std::clamp(c.touch_vpos, -20, 20) / 100.0f;
-    cy = std::clamp(cy, std::min(ph_room, H * 0.5f), std::max(H - sb - m * 0.6f - R, H * 0.5f));
+    cy = std::clamp(cy, std::min(ph_room, H * 0.5f), std::max(H - sb - m * 0.6f - Rmax, H * 0.5f));
 
     // Clusters
     float x = dx, y = cy;
     anchor(TE_DPAD, x, y);
-    dpad_ = {x, y, R};
+    dpad_ = {x, y, Rd};
     x = rx; y = cy;
     anchor(TE_ACTIONS, x, y);
-    ring_ = {x, y, R};
+    ring_ = {x, y, Ra};
     for (int i = 0; i < 6; i++) {
         const float a = (-90.0f + 60.0f * i) * kPi / 180.0f;
-        act_[i] = {ring_.x + std::cos(a) * R * 0.66f, ring_.y + std::sin(a) * R * 0.66f, R * 0.25f};
+        act_[i] = {ring_.x + std::cos(a) * Ra * 0.66f, ring_.y + std::sin(a) * Ra * 0.66f, Ra * 0.25f};
     }
 
     // Shoulders above the clusters, START under the picture
-    const float shoulder_dy = R + H * 0.07f + ph * 0.5f;
-    x = dx; y = cy - shoulder_dy;
+    x = dx; y = cy - (Rd + H * 0.07f + ph * 0.5f);
     anchor(TE_L, x, y);
     l_ = {x, y, pw, ph};
-    x = rx; y = cy - shoulder_dy;
+    x = rx; y = cy - (Ra + H * 0.07f + ph * 0.5f);
     anchor(TE_R, x, y);
     r_ = {x, y, pw, ph};
     x = split_ ? picture_.x + picture_.w * 0.5f : W * 0.5f;
@@ -169,10 +173,10 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
 
     // Corners: Menu top left; display mode and fast forward top right
     const float top = st + m * 0.55f + ru;
-    x = std::max(sl + m * 0.6f + ru, dx - R + ru); y = top;
+    x = std::max(sl + m * 0.6f + ru, dx - Rd + ru); y = top;
     anchor(TE_MENU, x, y);
     menu_ = {x, y, ru};
-    const float fx = std::min(W - sr - m * 0.6f - ru, rx + R - ru);
+    const float fx = std::min(W - sr - m * 0.6f - ru, rx + Ra - ru);
     x = fx; y = top;
     anchor(TE_FAST, x, y);
     fast_ = {x, y, ru};
@@ -181,13 +185,18 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
     display_ = {x, y, ru};
     // Quick save and quick load, to the right of Menu
     quick_ = c.touch_quick_states;
-    const float mx = std::max(sl + m * 0.6f + ru, dx - R + ru);
+    const float mx = std::max(sl + m * 0.6f + ru, dx - Rd + ru);
     x = mx + ru * 2.7f; y = top;
     anchor(TE_SAVE, x, y);
     save_ = {x, y, ru};
     x = mx + ru * 5.4f; y = top;
     anchor(TE_LOAD, x, y);
     load_ = {x, y, ru};
+    // Rewind (hold), left of the display button
+    rewind_on_ = c.touch_rewind && c.rewind;
+    x = fx - ru * 5.4f; y = top;
+    anchor(TE_REWIND, x, y);
+    rewind_ = {x, y, ru};
 }
 
 // ---------------------------------------------------------------- input
@@ -234,6 +243,11 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
     }
     if (!active) return;  // a new touch while the controls are not on screen
     used = true;
+    if (rewind_on_ && in_circle(rewind_, x, y, 1.35f)) {  // held, not tapped
+        fingers_[f.fingerID] = {x, y, kRewind};
+        haptic_ = true;
+        return;
+    }
     // Taps
     bool* const taps[5] = {&menu_tap_, &display_tap_, &fast_tap_, &save_tap_, &load_tap_};
     const Circle* const tc[5] = {&menu_, &display_, &fast_, &save_, &load_};
@@ -249,6 +263,12 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
     else if (in_circle(ring_, x, y, 1.25f)) o = kActions;
     else if (in_pill(l_, x, y, 1.3f) || in_pill(r_, x, y, 1.3f) || in_pill(start_, x, y, 1.3f)) o = kPills;
     if (o != kNone) fingers_[f.fingerID] = {x, y, o};
+}
+
+bool TouchHud::rewind_held() const {
+    for (const auto& [id, fg] : fingers_)
+        if (fg.owner == kRewind) return true;
+    return false;
 }
 
 void TouchHud::clear() {
@@ -286,6 +306,7 @@ int TouchHud::element_at(float x, float y) const {
     if (in_circle(fast_, x, y, 1.3f)) return TE_FAST;
     if (quick_ && in_circle(save_, x, y, 1.3f)) return TE_SAVE;
     if (quick_ && in_circle(load_, x, y, 1.3f)) return TE_LOAD;
+    if (rewind_on_ && in_circle(rewind_, x, y, 1.3f)) return TE_REWIND;
     if (in_pill(l_, x, y, 1.3f)) return TE_L;
     if (in_pill(r_, x, y, 1.3f)) return TE_R;
     if (in_pill(start_, x, y, 1.3f)) return TE_START;
@@ -504,6 +525,19 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         }
     }
 
+    // Rewind: two triangles pointing back, lit while held
+    if (rewind_on_) {
+        const bool held = rewind_held();
+        anim_rewind_ += ((held ? 1.0f : 0.0f) - anim_rewind_) * k;
+        round_button(rewind_, anim_rewind_, held);
+        const float h = rewind_.r * 0.36f, w = rewind_.r * 0.4f;
+        const ImU32 rc = held ? p.c(150, 210, 255, 1.0f) : icon;
+        for (int i = 0; i < 2; i++) {
+            const float x0 = rewind_.x + w - i * w;
+            dl->AddTriangleFilled(ImVec2(x0, rewind_.y - h), ImVec2(x0, rewind_.y + h), ImVec2(x0 - w, rewind_.y), rc);
+        }
+    }
+
     // ---- Editor: show what can be dragged
     if (editing_) {
         auto mark_c = [&](const Circle& b, int e) {
@@ -522,6 +556,7 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
             mark_c(save_, TE_SAVE);
             mark_c(load_, TE_LOAD);
         }
+        if (rewind_on_) mark_c(rewind_, TE_REWIND);
         mark_p(l_, TE_L);
         mark_p(r_, TE_R);
         mark_p(start_, TE_START);

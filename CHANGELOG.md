@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.0 - 2026-12-07
+
+ThunderMan leaves pre-release: rewind, run-ahead, vibration on hits, screenshots,
+and more of the VDP2's display features.
+
+- Rewind: hold Backspace, the left stick press or the new touch button (top right,
+  two arrows pointing back) and the game runs backwards, twice as fast, up to 20
+  seconds (10, 20, 40 or 60 in Settings > Play). Release it and play goes on from
+  that moment. The states are kept as differences from one another (0.1 to 0.2
+  MB each while playing; 20 seconds take about 85 MB), inside a fixed memory budget.
+- Run-ahead (Settings > Play, off by default): the picture is the frame the game
+  would draw next with the buttons held now, then the machine rolls back. One
+  frame less input lag, for about two and a half times the work per frame.
+- Vibration on hits (Settings > Play): a short buzz when Rayman loses a hit point,
+  a long one when he loses a life, on the controller (rumble) or the phone.
+- Screenshots: F12, a bindable controller button, or *Screenshot* on the in-game
+  menu's Home page. A PNG of the game picture in `saves/screenshots`; on Android
+  also in the gallery (Pictures/ThunderMan).
+- The resume point is also refreshed every 5 minutes of play, so a crash or Android
+  closing the app loses little.
+- Touch controls: the D-pad, the six buttons and the small buttons (L, R, START,
+  corner buttons) each have their own size slider, on top of the overall size.
+  The rewind button can be moved in the layout editor or turned off.
+- VDP2: windows (two rectangles, line windows and the sprite window, per layer and
+  for colour calculation, with AND/OR logic), normal and MSB sprite shadows, and
+  mosaic. Rayman's menus and the levels tested do not turn them on, so the picture
+  there is unchanged (checked frame by frame against 0.8.5); new unit tests cover
+  them.
+- Releases are no longer marked as pre-releases.
+
 ## 0.8.5 - 2026-12-07
 
 Quick save and quick load on the touch screen.

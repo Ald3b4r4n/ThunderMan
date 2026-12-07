@@ -63,6 +63,27 @@ void haptic_tick() {
     });
 }
 
+void haptic_event(int ms, int amplitude) {
+    with_activity([&](JNIEnv* env, jclass cls) -> bool {
+        static jmethodID m = nullptr;
+        if (!m) m = env->GetStaticMethodID(cls, "hapticEvent", "(II)V");
+        if (m) env->CallStaticVoidMethod(cls, m, jint(ms), jint(amplitude));
+        return true;
+    });
+}
+
+bool publish_picture(const std::string& path, const std::string& name) {
+    return with_activity([&](JNIEnv* env, jclass cls) -> bool {
+        jmethodID m = env->GetStaticMethodID(cls, "publishPicture", "(Ljava/lang/String;Ljava/lang/String;)Z");
+        if (!m) return false;
+        jstring jp = env->NewStringUTF(path.c_str()), jn = env->NewStringUTF(name.c_str());
+        const bool ok = env->CallStaticBooleanMethod(cls, m, jp, jn);
+        env->DeleteLocalRef(jp);
+        env->DeleteLocalRef(jn);
+        return ok;
+    });
+}
+
 void update_check(bool manual) {
     with_activity([&](JNIEnv* env, jclass cls) -> bool {
         jmethodID m = env->GetStaticMethodID(cls, "updateCheck", "(Z)V");

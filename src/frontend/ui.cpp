@@ -852,8 +852,9 @@ void page_home(App& app) {
     if (segmented("filter", kFilterShort, FILTER_COUNT, &fsel)) choose_filter(app, fsel);
     if (filter_needs_gpu(c.filter) && !app.gpu.ok()) muted("Shaders unavailable: %s", app.gpu_why.c_str());
     if (!app.touch_ui)
-        muted("%s  save state  ·  %s  load  ·  %s  map  ·  slot %d", key_label(c.keys[ACT_SAVE_STATE]).c_str(),
-              key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(), c.state_slot);
+        muted("%s  save state  ·  %s  load  ·  %s  map  ·  %s  rewind  ·  %s  screenshot  ·  slot %d",
+              key_label(c.keys[ACT_SAVE_STATE]).c_str(), key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(),
+              key_label(c.keys[ACT_REWIND]).c_str(), key_label(c.keys[ACT_SCREENSHOT]).c_str(), c.state_slot);
 
     // Action buttons, bottom right
     const ImVec2 play_size(270 * s, 74 * s);
@@ -863,7 +864,9 @@ void page_home(App& app) {
     const float gap = 14 * s, right = 18 * s;
     if (app.booted) {
         const ImVec2 small(160 * s, play_size.y);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - 2 * (small.x + gap) - right);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - 3 * (small.x + gap) - right);
+        if (big_button(app, "Screenshot", false, small)) app.take_screenshot();
+        ImGui::SameLine(0, gap);
         if (big_button(app, "Quit game", false, small)) app.req_quit_game = true;
         ImGui::SameLine(0, gap);
         if (big_button(app, "Reset", false, small)) app.req_boot = true;
@@ -915,8 +918,14 @@ void touch_settings(App& app) {
         row("Picture", "Between the controls, or full screen with the controls on top. The top-right button switches it too.");
         static const char* const kModes[] = {"Between controls", "Full screen"};
         dirty |= segmented("tmode", kModes, TOUCH_MODE_COUNT, &c.touch_mode);
-        row("Size");
+        row("Size", "Everything at once; the three below fine-tune each group.");
         dirty |= ImGui::SliderInt("##tsize", &c.touch_size, 60, 140, "%d%%");
+        row("D-pad size");
+        dirty |= ImGui::SliderInt("##tsized", &c.touch_size_dpad, 60, 160, "%d%%");
+        row("Buttons size", "The six action buttons.");
+        dirty |= ImGui::SliderInt("##tsizea", &c.touch_size_actions, 60, 160, "%d%%");
+        row("Small buttons size", "L, R, START and the round buttons in the corners.");
+        dirty |= ImGui::SliderInt("##tsizes", &c.touch_size_small, 60, 160, "%d%%");
         row("Opacity");
         dirty |= ImGui::SliderInt("##topa", &c.touch_opacity, 20, 100, "%d%%");
         row("Lighting", "Glow of the violet and blue rims.");
@@ -936,6 +945,8 @@ void touch_settings(App& app) {
                 dirty = true;
             }
         }
+        row("Rewind button", "Top right: hold it to go back in time (Settings > Play > Rewind).");
+        dirty |= toggle("##trew", &c.touch_rewind);
         row("Layout", "Drag each control to where your thumbs want it.");
         const float bw = (ImGui::GetContentRegionAvail().x - 10 * s) * 0.5f;
         if (ImGui::Button("Edit layout", ImVec2(bw, 0))) {
@@ -1038,9 +1049,33 @@ void page_settings(App& app) {
         ImGui::EndTable();
     }
 
+    section_title(app, "PLAY");
+    if (begin_rows("play")) {
+        row("Rewind", "Keeps the last seconds of play: hold the rewind key or button to go back.");
+        if (toggle("##rewind", &c.rewind)) {
+            if (!c.rewind) app.rewind.clear();
+            dirty = true;
+        }
+        if (c.rewind) {
+            row("Rewind length", "How far back you can go. Longer uses more memory.");
+            static const char* const kLens[] = {"10 s", "20 s", "40 s", "60 s"};
+            static const int kSecs[] = {10, 20, 40, 60};
+            int li = c.rewind_seconds >= 60 ? 3 : c.rewind_seconds >= 40 ? 2 : c.rewind_seconds >= 20 ? 1 : 0;
+            if (segmented("rewlen", kLens, 4, &li)) { c.rewind_seconds = kSecs[li]; dirty = true; }
+        }
+        row("Run-ahead", "One frame less input lag: shows the frame the game would draw next, then rolls back. "
+                         "Each frame then costs about two and a half times as much to run: turn it off if the game slows down.");
+        static const char* const kAhead[] = {"Off", "1 frame"};
+        dirty |= segmented("runahead", kAhead, 2, &c.run_ahead);
+        row("Vibration on hits", "The phone or the controller shakes when Rayman is hit or loses a life.");
+        dirty |= toggle("##rumble", &c.rumble);
+        ImGui::EndTable();
+    }
+
     section_title(app, "SAVE STATES");
     if (begin_rows("states")) {
-        row("Resume point", "Leaving a game keeps a save state of that moment; Home then offers Continue.");
+        row("Resume point", "Leaving a game keeps a save state of that moment (and every 5 minutes of play, in case "
+                            "the app is closed); Home then offers Continue.");
         dirty |= toggle("##autostate", &c.auto_state);
         ImGui::EndTable();
     }
@@ -1072,6 +1107,8 @@ const char* rayman_hint(int a) {
     case ACT_SAVE_STATE: return "Save a state in the current slot";
     case ACT_LOAD_STATE: return "Load the current slot";
     case ACT_MAP: return "Level map";
+    case ACT_REWIND: return "Hold to go back in time";
+    case ACT_SCREENSHOT: return "Save the picture as a PNG";
     default: return "";
     }
 }
@@ -2338,6 +2375,19 @@ void App::ui_frame() {
         const ImVec2 p = hud ? ImVec2((ww - ts.x) * 0.5f, 8 * ui_scale) : ImVec2(12 * ui_scale, 10 * ui_scale);
         fg->AddText(font_bold, fs, ImVec2(p.x + 1, p.y + 1), rgba(0, 0, 0, 200), buf);
         fg->AddText(font_bold, fs, p, kAccentU, buf);
+    }
+    if (booted && !menu_open && rewinding) {
+        // "<< REWIND" and how much is left to go back to, top centre
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "<<  REWIND  %.1f s", rewind_left_frames() / 60.0);
+        const float fs = 20.0f * ui_scale;
+        const ImVec2 ts = font_bold->CalcTextSizeA(fs, FLT_MAX, 0.0f, buf);
+        const ImVec2 pad(16 * ui_scale, 7 * ui_scale);
+        const ImVec2 a((ww - ts.x) * 0.5f - pad.x, (hud ? 44 : 14) * ui_scale);
+        const ImVec2 b(a.x + ts.x + 2 * pad.x, a.y + ts.y + 2 * pad.y);
+        fg->AddRectFilled(a, b, rgba(16, 30, 60, 225), (b.y - a.y) * 0.5f);
+        fg->AddRect(a, b, rgba(120, 190, 255, 170), (b.y - a.y) * 0.5f, 1.5f);
+        fg->AddText(font_bold, fs, ImVec2(a.x + pad.x, a.y + pad.y), rgba(170, 220, 255), buf);
     }
     if (!toast.empty() && SDL_GetTicksNS() < toast_until) {
         const float fs = 16.0f * ui_scale;

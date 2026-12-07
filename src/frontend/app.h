@@ -1,5 +1,6 @@
 // ThunderMan - SDL3 application state shared by the main loop and the menu UI
 #pragma once
+#include "core/rewind.h"
 #include "core/saturn.h"
 #include "frontend/config.h"
 #include "frontend/frontend.h"
@@ -84,6 +85,18 @@ struct App {
     bool capture_pad = false;
     Uint64 capture_deadline = 0;
 
+    // Rewind and run-ahead
+    Rewind rewind;
+    int rewind_tick = 0;
+    bool rewinding = false;     // going back right now
+    std::vector<u8> scratch_state;
+    std::vector<u32> scratch_frame;
+    int rewind_left_frames() const;  // seconds of rewind kept, in frames
+
+    // Game events for vibration (Rayman's hit points and lives, -1 = unknown)
+    int last_hp = -1, last_lives = -1;
+    void rumble(int strength);  // 1 = hit, 2 = life lost
+
     // Session statistics
     Uint64 session_start = 0;
     u64 session_frames = 0;
@@ -135,6 +148,7 @@ struct App {
     void open_disc_dialog();
     void show_toast(const std::string& msg, double seconds = 3.0);
     void draw_game();
+    void take_screenshot();     // the game picture as a PNG (Android: also in the gallery)
     std::string saves_dir() const;
 
     // Save states (states.cpp)

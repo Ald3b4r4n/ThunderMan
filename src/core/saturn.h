@@ -30,7 +30,9 @@ struct Saturn {
     // byte blob. The backup RAM file is not part of it, so in-game saves survive
     // loading an older state.
     std::vector<u8> save_state();
-    bool load_state(const std::vector<u8>& data, std::string& err);
+    // `keep_undo`: keep the current state to go back to if `data` turns out
+    // damaged half way (off for the states rewind and run-ahead just made).
+    bool load_state(const std::vector<u8>& data, std::string& err, bool keep_undo = true);
     static constexpr u32 kStateVersion = 1;
 
     // Memory

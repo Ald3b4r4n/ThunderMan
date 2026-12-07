@@ -3,6 +3,8 @@ package io.github.ald3b4r4n.thunderman;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -12,7 +14,14 @@ import android.os.Environment;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 import org.libsdl.app.SDLActivity;
 
@@ -59,22 +68,79 @@ public class ThunderManActivity extends SDLActivity {
 
     private static Vibrator sVibrator;
 
+    private static Vibrator vibrator() {
+        Vibrator v = sVibrator;
+        if (v != null) return v;
+        final Activity a = mSingleton;
+        if (a == null) return null;
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager vm = (VibratorManager) a.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            if (vm != null) v = vm.getDefaultVibrator();
+        } else {
+            v = (Vibrator) a.getSystemService(Context.VIBRATOR_SERVICE);
+        }
+        if (v == null || !v.hasVibrator()) return null;
+        sVibrator = v;
+        return v;
+    }
+
+    // A longer buzz for game events: Rayman is hit, or loses a life.
+    public static void hapticEvent(int ms, int amplitude) {
+        try {
+            Vibrator v = vibrator();
+            if (v == null) return;
+            int amp = v.hasAmplitudeControl() ? Math.max(1, Math.min(255, amplitude)) : VibrationEffect.DEFAULT_AMPLITUDE;
+            v.vibrate(VibrationEffect.createOneShot(Math.max(1, ms), amp));
+        } catch (Exception e) {
+            // no vibrator, or not allowed: stay quiet
+        }
+    }
+
+    // Copies a PNG into the gallery, under Pictures/ThunderMan.
+    public static boolean publishPicture(String path, String name) {
+        final Activity a = mSingleton;
+        if (a == null) return false;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver cr = a.getContentResolver();
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ThunderMan");
+                cv.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) return false;
+                try (InputStream in = new FileInputStream(path); OutputStream out = cr.openOutputStream(uri)) {
+                    if (out == null) return false;
+                    copy(in, out);
+                }
+                cv.clear();
+                cv.put(MediaStore.Images.Media.IS_PENDING, 0);
+                cr.update(uri, cv, null, null);
+                return true;
+            }
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "ThunderMan");
+            if (!dir.isDirectory() && !dir.mkdirs()) return false;
+            try (InputStream in = new FileInputStream(path); OutputStream out = new FileOutputStream(new File(dir, name))) {
+                copy(in, out);
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+    }
+
     // A short click for the touch controls (called on the SDL thread).
     public static void hapticTick() {
         try {
-            Vibrator v = sVibrator;
-            if (v == null) {
-                final Activity a = mSingleton;
-                if (a == null) return;
-                if (Build.VERSION.SDK_INT >= 31) {
-                    VibratorManager vm = (VibratorManager) a.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                    if (vm != null) v = vm.getDefaultVibrator();
-                } else {
-                    v = (Vibrator) a.getSystemService(Context.VIBRATOR_SERVICE);
-                }
-                if (v == null || !v.hasVibrator()) return;
-                sVibrator = v;
-            }
+            Vibrator v = vibrator();
+            if (v == null) return;
             if (Build.VERSION.SDK_INT >= 29) v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
             else v.vibrate(VibrationEffect.createOneShot(15, VibrationEffect.DEFAULT_AMPLITUDE));
         } catch (Exception e) {

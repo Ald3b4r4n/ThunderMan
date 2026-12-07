@@ -139,6 +139,8 @@ static constexpr u32 kMagic = 0x54534D54;  // "TMST"
 
 std::vector<u8> Saturn::save_state() {
     StateIO io;
+    static size_t last_size = 0;  // grow the buffer once, not field by field
+    io.out.reserve(last_size + 4096);
     u32 magic = kMagic, version = kStateVersion;
     io.pod(magic); io.pod(version);
     io.str(game_id);
@@ -156,10 +158,11 @@ std::vector<u8> Saturn::save_state() {
     hle.sync_state(io);
     cheats.sync_state(io);
     io.section(fourcc("END "));
+    last_size = io.out.size();
     return std::move(io.out);
 }
 
-bool Saturn::load_state(const std::vector<u8>& data, std::string& err) {
+bool Saturn::load_state(const std::vector<u8>& data, std::string& err, bool keep_undo) {
     // Header check first, so a foreign or old file never touches the machine.
     {
         StateIO h(data.data(), data.size());
@@ -171,7 +174,8 @@ bool Saturn::load_state(const std::vector<u8>& data, std::string& err) {
         if (id != game_id) { err = "save state belongs to another game (" + id + ")"; return false; }
     }
     // Keep the current state so a file that turns out damaged half way can be undone.
-    std::vector<u8> before = save_state();
+    std::vector<u8> before;
+    if (keep_undo) before = save_state();
     StateIO io(data.data(), data.size());
     u32 magic, version;
     std::string id;
@@ -192,7 +196,7 @@ bool Saturn::load_state(const std::vector<u8>& data, std::string& err) {
     io.section(fourcc("END "));
     if (!io.ok) {
         std::string ignored;
-        load_state(before, ignored);
+        if (!before.empty()) load_state(before, ignored);
         err = "save state is damaged";
         return false;
     }

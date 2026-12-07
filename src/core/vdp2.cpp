@@ -2,12 +2,15 @@
 //
 // Implemented: NBG0-3 cell and bitmap modes (all colour depths), 1/2-word pattern
 // names, 1x1 / 2x2 characters, plane/map layout, NBG0/1 fractional scroll and zoom,
-// line scroll, vertical cell scroll, sprite layer (types 0-7 and 8-bit FB),
-// priorities, ratio/additive colour calculation, colour offset A/B, back screen.
-// Not yet: rotation backgrounds, windows, line colour screen, shadow, mosaic.
+// line scroll, vertical cell scroll, mosaic, sprite layer (types 0-7 and 8-bit FB),
+// priorities, ratio/additive colour calculation, colour offset A/B, back screen,
+// windows (two rectangles, line windows, sprite window; per layer and for colour
+// calculation), normal and MSB shadow.
+// Not yet: rotation backgrounds, line colour screen.
 #include "core/vdp2.h"
 #include "core/saturn.h"
 #include <algorithm>
+#include <cstdlib>
 
 namespace thunder {
 
@@ -91,6 +94,11 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
     default: prio = (reg(0xFA) >> 8) & 7; break;
     }
     if (prio == 0) return;
+
+    // Vertical mosaic: blocks of lines repeat their first line (the horizontal
+    // part is applied to the finished line in render_line).
+    const u16 mzctl = reg(0x22);
+    if ((mzctl >> n) & 1) y -= y % (((mzctl >> 12) & 0xF) + 1);
 
     // Character control
     bool chsz, bmen = false;
@@ -348,12 +356,14 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
     }
 }
 
-void Vdp2::draw_sprite(int y, Pixel* out) {
+void Vdp2::draw_sprite(int y, Pixel* out, u8* win, u8* shadow) {
     const int W = frame_w;
-    for (int x = 0; x < W; x++) out[x].prio = 0;
+    for (int x = 0; x < W; x++) { out[x].prio = 0; win[x] = 0; shadow[x] = 0; }
     const u16 spctl = reg(0xE0);
     const int type = spctl & 0xF;
     const bool mixed = (spctl & 0x20) != 0;
+    const bool sprite_win = (spctl & 0x10) != 0;  // SPWINEN: the MSB makes the sprite window
+    const bool has_sd = type >= 2 && type <= 7;   // these types keep bit 15 for shadow / window
     const u32 cram_off = u32((reg(0xE6) >> 4) & 7) << 8;
     const bool cc_en = (reg(0xEC) >> 6) & 1;
     const int cc_cond = (spctl >> 12) & 3, cc_num = (spctl >> 8) & 7;
@@ -372,27 +382,43 @@ void Vdp2::draw_sprite(int y, Pixel* out) {
         if (pix == 0) continue;
         u32 rgb;
         int pr = 0, cc = 0;
+        bool msb_shadow = false, normal_shadow = false;
         if (!fb8 && mixed && (pix & 0x8000)) {
             rgb = rgb555(pix);
         } else {
-            u32 dc;
+            if (!fb8 && has_sd && (pix & 0x8000)) {
+                // Sprite window, or (without it) an MSB shadow dot
+                if (sprite_win) { win[x] = 1; continue; }  // window dots are not drawn
+                else msb_shadow = true;
+            }
+            u32 dc, dmask;
             switch (type) {
-            case 0: pr = (pix >> 14) & 3; cc = (pix >> 11) & 7; dc = pix & 0x7FF; break;
-            case 1: pr = (pix >> 13) & 7; cc = (pix >> 11) & 3; dc = pix & 0x7FF; break;
-            case 2: pr = (pix >> 14) & 1; cc = (pix >> 11) & 7; dc = pix & 0x7FF; break;
-            case 3: pr = (pix >> 13) & 3; cc = (pix >> 11) & 3; dc = pix & 0x7FF; break;
-            case 4: pr = (pix >> 13) & 3; cc = (pix >> 10) & 7; dc = pix & 0x3FF; break;
-            case 5: pr = (pix >> 12) & 7; cc = (pix >> 11) & 1; dc = pix & 0x7FF; break;
-            case 6: pr = (pix >> 12) & 7; cc = (pix >> 10) & 3; dc = pix & 0x3FF; break;
-            case 7: pr = (pix >> 12) & 7; cc = (pix >> 9) & 7; dc = pix & 0x1FF; break;
-            case 8: pr = (pix >> 7) & 1; dc = pix & 0x7F; break;
-            case 9: pr = (pix >> 7) & 1; cc = (pix >> 6) & 1; dc = pix & 0x3F; break;
-            case 10: pr = (pix >> 6) & 3; dc = pix & 0x3F; break;
-            case 11: cc = (pix >> 6) & 3; dc = pix & 0x3F; break;
-            case 12: pr = (pix >> 7) & 1; dc = pix & 0xFF; break;
-            case 13: pr = (pix >> 7) & 1; cc = (pix >> 6) & 1; dc = pix & 0xFF; break;
-            case 14: pr = (pix >> 6) & 3; dc = pix & 0xFF; break;
-            default: cc = (pix >> 6) & 3; dc = pix & 0xFF; break;
+            case 0: pr = (pix >> 14) & 3; cc = (pix >> 11) & 7; dmask = 0x7FF; break;
+            case 1: pr = (pix >> 13) & 7; cc = (pix >> 11) & 3; dmask = 0x7FF; break;
+            case 2: pr = (pix >> 14) & 1; cc = (pix >> 11) & 7; dmask = 0x7FF; break;
+            case 3: pr = (pix >> 13) & 3; cc = (pix >> 11) & 3; dmask = 0x7FF; break;
+            case 4: pr = (pix >> 13) & 3; cc = (pix >> 10) & 7; dmask = 0x3FF; break;
+            case 5: pr = (pix >> 12) & 7; cc = (pix >> 11) & 1; dmask = 0x7FF; break;
+            case 6: pr = (pix >> 12) & 7; cc = (pix >> 10) & 3; dmask = 0x3FF; break;
+            case 7: pr = (pix >> 12) & 7; cc = (pix >> 9) & 7; dmask = 0x1FF; break;
+            case 8: pr = (pix >> 7) & 1; dmask = 0x7F; break;
+            case 9: pr = (pix >> 7) & 1; cc = (pix >> 6) & 1; dmask = 0x3F; break;
+            case 10: pr = (pix >> 6) & 3; dmask = 0x3F; break;
+            case 11: cc = (pix >> 6) & 3; dmask = 0x3F; break;
+            case 12: pr = (pix >> 7) & 1; dmask = 0xFF; break;
+            case 13: pr = (pix >> 7) & 1; cc = (pix >> 6) & 1; dmask = 0xFF; break;
+            case 14: pr = (pix >> 6) & 3; dmask = 0xFF; break;
+            default: cc = (pix >> 6) & 3; dmask = 0xFF; break;
+            }
+            dc = pix & dmask;
+            // Normal shadow: the dot colour one below the largest. MSB shadow: a dot
+            // whose only set bit is the MSB. Both darken what is under them and
+            // are not drawn themselves.
+            normal_shadow = dc == dmask - 1;
+            if (msb_shadow && dc != 0) msb_shadow = false;  // a coloured dot with the MSB: drawn as usual
+            if (normal_shadow || msb_shadow) {
+                if (const u8 sp = prios[pr]) shadow[x] = sp;
+                continue;
             }
             if (dc == 0) continue;
             rgb = cram_color(cram_off + dc);
@@ -410,6 +436,44 @@ void Vdp2::draw_sprite(int y, Pixel* out) {
         }
         out[x] = Pixel{rgb, p, 6, cc_ok, ratios[cc]};
     }
+}
+
+// Window 0 and 1 for line y: rectangles from WPSX/WPSY/WPEX/WPEY, with the
+// horizontal edges taken from the line window table when it is on.
+Vdp2::Windows Vdp2::line_windows(int y) const {
+    Windows w;
+    const bool hires = frame_w >= 640;  // horizontal coordinates count half dots below 640
+    for (int i = 0; i < 2; i++) {
+        const u32 b = 0xC0 + u32(i) * 8;
+        int xs = reg(b) & 0x3FF, ys = reg(b + 2) & 0x1FF, xe = reg(b + 4) & 0x3FF, ye = reg(b + 6) & 0x1FF;
+        const u16 lwta = reg(0xD8 + u32(i) * 4);
+        if (lwta & 0x8000) {
+            const u32 a = ((((u32(lwta) & 7) << 16) | reg(0xDA + u32(i) * 4)) << 1) + u32(y) * 4;
+            xs = load_be16(&vram_[a & 0x7FFFE]) & 0x3FF;
+            xe = load_be16(&vram_[(a + 2) & 0x7FFFE]) & 0x3FF;
+        }
+        if (!hires) { xs >>= 1; xe >>= 1; }
+        w.on[i] = y >= ys && y <= ye && xs <= xe;
+        w.xs[i] = xs;
+        w.xe[i] = xe;
+    }
+    return w;
+}
+
+// Window area for one layer's control byte (WCTLx): bit 1/3/5 enable window 0,
+// window 1 and the sprite window, bit 0/2/4 choose their outside (1) or inside
+// (0) as the area, bit 7 combines the enabled ones with AND instead of OR.
+bool Vdp2::Windows::area(u8 ctl, int x, u8 sprite_win) const {
+    const bool use_and = (ctl & 0x80) != 0;
+    bool acc = use_and;
+    auto take = [&](bool in_area) { acc = use_and ? (acc && in_area) : (acc || in_area); };
+    for (int i = 0; i < 2; i++) {
+        if (!((ctl >> (1 + i * 2)) & 1)) continue;
+        const bool inside = on[i] && x >= xs[i] && x <= xe[i];
+        take(((ctl >> (i * 2)) & 1) ? !inside : inside);
+    }
+    if (ctl & 0x20) take((ctl & 0x10) ? !sprite_win : sprite_win != 0);
+    return acc;
 }
 
 void Vdp2::render_layer(int n, std::vector<u32>& out) {
@@ -438,14 +502,49 @@ void Vdp2::render_line(int y) {
         warned_rbg_ = true;
         std::fprintf(stderr, "[vdp2] rotation background enabled (not emulated yet)\n");
     }
-    if ((reg(0xD8) | reg(0xDA) | reg(0xDC) | reg(0xDE)) && !warned_win_) {
-        warned_win_ = true;
-        TM_LOG(Vdp2, "window control in use (not emulated yet)");
+    static const bool audit = std::getenv("TM_VDP2_AUDIT") != nullptr;  // research aid: feature registers per frame
+    if (y == 0 && audit) {
+        static u64 last = ~0ull;
+        static int fr = 0;
+        fr++;
+        u64 h = 1469598103934665603ull;
+        static const u32 rs[] = {0x20, 0x22, 0x24, 0x9A, 0xA8, 0xC0, 0xC2, 0xC4, 0xC6, 0xC8, 0xCA, 0xCC, 0xCE, 0xD0, 0xD2, 0xD4, 0xD6, 0xD8, 0xDA, 0xDC, 0xDE, 0xE2, 0xE8, 0xEA, 0xEC, 0xEE, 0x110, 0x112};
+        for (u32 r : rs) h = (h ^ reg(r)) * 1099511628211ull;
+        if (h != last) {
+            last = h;
+            std::fprintf(stderr, "vdp2 f%d:", fr);
+            for (u32 r : rs) if (reg(r)) std::fprintf(stderr, " %02X=%04X", r, reg(r));
+            std::fprintf(stderr, "\n");
+        }
     }
 
     static Pixel layers[5][kMaxW];
-    for (int n = 0; n < 4; n++) draw_nbg(n, y, layers[n]);
-    draw_sprite(y, layers[4]);
+    static u8 sp_win[kMaxW], sp_shadow[kMaxW];
+    const u16 mzctl = reg(0x22);
+    const int mzh = ((mzctl >> 8) & 0xF) + 1;
+    for (int n = 0; n < 4; n++) {
+        draw_nbg(n, y, layers[n]);
+        if (((mzctl >> n) & 1) && mzh > 1)  // horizontal mosaic
+            for (int x = 0; x < W; x++)
+                if (x % mzh) layers[n][x] = layers[n][x - x % mzh];
+    }
+    draw_sprite(y, layers[4], sp_win, sp_shadow);
+
+    // Windows: layers are transparent, and colour calculation is off, inside
+    // their window area.
+    const Windows wins = line_windows(y);
+    auto clip_layer = [&](Pixel* px, u8 ctl) {
+        if (!(ctl & 0x2A)) return;
+        for (int x = 0; x < W; x++)
+            if (px[x].prio && wins.area(ctl, x, sp_win[x])) px[x].prio = 0;
+    };
+    clip_layer(layers[0], u8(reg(0xD0)));
+    clip_layer(layers[1], u8(reg(0xD0) >> 8));
+    clip_layer(layers[2], u8(reg(0xD2)));
+    clip_layer(layers[3], u8(reg(0xD2) >> 8));
+    clip_layer(layers[4], u8(reg(0xD4) >> 8));
+    const u8 cc_win = u8(reg(0xD6) >> 8);
+    const u16 sdctl = reg(0xE2);
 
     // Back screen
     const u16 bktau = reg(0xAC);
@@ -479,7 +578,7 @@ void Vdp2::render_line(int y) {
         } else {
             rgb = top->rgb;
             layer_id = top->layer;
-            if (top->cc) {
+            if (top->cc && !((cc_win & 0x2A) && wins.area(cc_win, x, sp_win[x]))) {
                 const u32 under = second ? second->rgb : back;
                 u32 out = 0;
                 for (int sh = 0; sh < 24; sh += 8) {
@@ -490,6 +589,9 @@ void Vdp2::render_line(int y) {
                 rgb = out;
             }
         }
+        // Shadow from a sprite dot in front of the layer shown, if that layer takes shadows
+        if (sp_shadow[x] && layer_id != 6 && (!top || sp_shadow[x] >= top->prio) && ((sdctl >> std::min(layer_id, 5)) & 1))
+            rgb = (rgb >> 1) & 0x7F7F7F;
         if (clofen & (1 << layer_id)) {
             const s32* o = (clofsl & (1 << layer_id)) ? ob : oa;
             u32 out = 0;

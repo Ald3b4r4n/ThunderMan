@@ -10,7 +10,7 @@ namespace thunder {
 enum Action : int {
     ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT, ACT_START,
     ACT_A, ACT_B, ACT_C, ACT_X, ACT_Y, ACT_Z, ACT_L, ACT_R,
-    ACT_MENU, ACT_FAST_FORWARD, ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP,
+    ACT_MENU, ACT_FAST_FORWARD, ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_REWIND, ACT_SCREENSHOT,
     ACT_COUNT
 };
 constexpr int kSaturnActions = ACT_MENU;
@@ -34,7 +34,7 @@ constexpr int kStateSlots = 8;  // numbered 1..8; 0 is the automatic "resume" st
 enum Aspect : int { ASPECT_4_3, ASPECT_PIXEL, ASPECT_STRETCH, ASPECT_COUNT };
 
 // On-screen controls that the layout editor can move (touch.h draws them).
-enum TouchElement : int { TE_DPAD, TE_ACTIONS, TE_L, TE_R, TE_START, TE_MENU, TE_DISPLAY, TE_FAST, TE_SAVE, TE_LOAD, TE_COUNT };
+enum TouchElement : int { TE_DPAD, TE_ACTIONS, TE_L, TE_R, TE_START, TE_MENU, TE_DISPLAY, TE_FAST, TE_SAVE, TE_LOAD, TE_REWIND, TE_COUNT };
 const char* touch_element_key(int e);  // ini key suffix: "dpad", "actions", ...
 // Picture placement while the touch controls are shown
 enum TouchMode : int { TOUCH_SPLIT, TOUCH_OVERLAY, TOUCH_MODE_COUNT };
@@ -72,11 +72,15 @@ struct Config {
     bool touch_controls = true; // shown at all (off = hidden by hand)
     bool touch_autohide = true; // hidden while a controller is in use, back on a touch
     int touch_size = 100;       // 60..140 %
+    int touch_size_dpad = 100;     // each group on top of touch_size, 60..160 %
+    int touch_size_actions = 100;
+    int touch_size_small = 100;    // L, R, START and the round corner buttons
     int touch_opacity = 90;     // 20..100 %
     int touch_glow = 60;        // rim lighting, 0..100 %
     int touch_vpos = 0;         // clusters up (-) or down (+), % of the screen height
     bool touch_haptics = true;  // a short vibration on each press
     bool touch_quick_states = true;  // quick save / load buttons next to Menu
+    bool touch_rewind = true;        // a rewind button (hold) next to the display button
     int touch_mode = TOUCH_SPLIT;
     float touch_off[TE_COUNT][2] = {};  // layout editor offsets, fractions of the screen height
     void reset_touch_layout();
@@ -91,6 +95,12 @@ struct Config {
     bool cheat_heli = false;    // infinite helicopter
     int heli_pct = 150;         // infinite helicopter flying speed, % (100, 150, 200, 300)
     bool cheat_gold_fist = false;
+
+    // Play
+    bool rewind = true;         // keep the last seconds to go back to (hold the rewind key)
+    int rewind_seconds = 20;    // 10, 20, 40, 60
+    int run_ahead = 0;          // frames run ahead and rolled back, for less input lag (0 or 1)
+    bool rumble = true;         // phone / controller vibration when Rayman is hit or loses a life
 
     // Save states
     int state_slot = 1;         // 1..kStateSlots, used by the quick save/load keys

@@ -14,8 +14,9 @@ high-level replacement for the BIOS. No BIOS image is needed.
 
 ## Status
 
-**Alpha.** The opening of the game plays well; later levels are still being tested.
-Development is tracked in [CHANGELOG.md](CHANGELOG.md).
+**1.0.** The game plays from the start through the levels tested so far (The Dream
+Forest included) on Windows and Android. Development is tracked in
+[CHANGELOG.md](CHANGELOG.md).
 
 | Component | State |
 |---|---|
@@ -25,19 +26,20 @@ Development is tracked in [CHANGELOG.md](CHANGELOG.md).
 | SCU: interrupts, DMA (direct/indirect), timers | done (DSP not yet) |
 | SMPC: commands, INTBACK pad reading, RTC | done |
 | VDP1: sprites, distorted quads, polygons, lines, colour calculation | done (software) |
-| VDP2: NBG0-3 cell/bitmap, scroll/zoom, line scroll, priorities, colour calc/offset | done (software) |
+| VDP2: NBG0-3 cell/bitmap, scroll/zoom, line and vertical cell scroll, mosaic, windows (rectangle, line, sprite), shadows, priorities, colour calc/offset | done (software, unit-tested) |
 | 68EC000 sound CPU (Musashi) + SCSP synthesis, effect DSP, CD-DA mix | done |
-| VDP2 rotation layers, windows | planned |
+| VDP2 rotation layers, line colour screen | planned (Rayman does not use them in the parts tested) |
 | Launcher / in-game menu, input remapping, Xbox controllers, cheats, saves manager | done |
 | Android (arm64): touch controls, Bluetooth/USB controllers, the same menu and options | done (beta) |
 | Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
 | GPU shader filters: xBR, AMD FSR 1 (EASU + RCAS), CRT | done (Vulkan) |
 | Save states (8 slots + automatic resume point), level and world maps | done |
+| Rewind (up to 60 s), run-ahead (1 frame), vibration on hits, screenshots | done |
 | Enhancements: widescreen, high-resolution rendering | planned |
 
-Current progress: the game boots, plays its menus and the world map, and runs the
-first level with music, sound and graphics. Only the opening of the game has been
-tested so far.
+Current progress: the game boots, plays its menus and the world map, and runs its
+levels with music, sound and graphics. Not every level has been played through yet:
+please report anything that looks or sounds wrong.
 
 ## Usage
 
@@ -51,17 +53,17 @@ Menu pages:
 
 | Page | What it does |
 |---|---|
-| Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game, quick filter choice |
+| Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete |
 | Map | Level map drawn while you play (zoom, pan, camera and Rayman marker) and the world map with every level seen so far |
 | Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
-| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, CD speed, resume point |
+| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, CD speed, resume point |
 
 Settings live in `thunderman.ini` and saves in `saves\` next to `ThunderMan.exe`:
-game saves (backup memory), `saves\states\` (save states) and `saves\maps\` (one
-PNG per level map).
+game saves (backup memory), `saves\states\` (save states), `saves\maps\` (one
+PNG per level map) and `saves\screenshots\`.
 
 ### Picture filters
 
@@ -89,6 +91,17 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
   back at that exact moment. It can be turned off in Settings.
 - The level map draws itself from the game's own background layer as you explore,
   so it shows only what you have already seen. Maps are kept across sessions.
+- **Backspace** (hold) rewinds: the last 20 seconds of play are kept (10 to 60 in
+  Settings > Play) and the game runs backwards, twice as fast, while you hold it.
+  A fall into a pit is undone in a second. Rewind can be turned off in Settings.
+- **F12** saves the game picture as a PNG in `saves\screenshots\` (the in-game
+  menu's Home page has a *Screenshot* button too).
+- Settings > Play > *Run-ahead* shows the frame the game would draw next and rolls
+  back, which removes one frame of input lag. It runs every frame about two and a
+  half times, so it is off by default.
+- *Vibration on hits* shakes the controller (or the phone) when Rayman is hit, and
+  harder when he loses a life.
+- The resume point is also refreshed every 5 minutes of play.
 
 Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
 [--cd-speed X] [--saves DIR] [--headless N] [--log cd,hle,...]`.
@@ -108,6 +121,8 @@ Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
 | *Fast forward* | | Tab (hold) | Right stick press (hold) |
 | *Save state / load state* | | F5 / F9 | (unbound) |
 | *Map* | | M | (unbound) |
+| *Rewind* | | Backspace (hold) | Left stick press (hold) |
+| *Screenshot* | | F12 | (unbound) |
 
 F11 or Alt+Enter toggles fullscreen.
 
@@ -120,10 +135,13 @@ F11 or Alt+Enter toggles fullscreen.
 4. Play with the on-screen controls or a Bluetooth/USB controller. The D-pad is on
    the left, the six buttons (a ring: Y, Z, C, B, A, X) on the right, L and R above
    them, START under the picture; Menu, quick save and quick load (the slot is on
-   their badge) are in the top-left corner, picture mode and fast forward in the
-   top-right one. The touch controls hide while a controller is used and come back on a
-   touch. Size, opacity, lighting, height, vibration and a drag-and-drop layout
-   editor are in Settings > Touch controls. The Back button opens the menu.
+   their badge) are in the top-left corner, rewind (hold it), picture mode and fast
+   forward in the top-right one. The touch controls hide while a controller is used
+   and come back on a touch. Size (overall, and for the D-pad, the buttons and the
+   small buttons on their own), opacity, lighting, height, vibration and a
+   drag-and-drop layout editor are in Settings > Touch controls. The Back button
+   opens the menu. Screenshots (Home > Screenshot in the in-game menu) go to the
+   phone's gallery, in Pictures/ThunderMan.
 
 New versions install from inside the app: at start it looks at this project's
 GitHub releases, and Home shows a card with *Download and install* when a newer APK

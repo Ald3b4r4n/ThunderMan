@@ -147,6 +147,7 @@ bool App::load_state_slot(int slot) {
     mapper.reset();
     mapper.set_level(h.level);
     mapper.in_level = h.level[0] != 0;
+    last_hp = last_lives = -1;
     if (audio) SDL_ClearAudioStream(audio);
     if (menu_open) {
         menu_open = false;

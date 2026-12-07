@@ -92,6 +92,7 @@ add_library(tmcore STATIC
   src/core/savestate.cpp
   src/core/disc.cpp
   src/core/hle_bios.cpp
+  src/core/rewind.cpp
   src/core/saturn.cpp
   src/core/scu.cpp
   src/core/sh2.cpp
@@ -145,4 +146,10 @@ if(NOT ANDROID)
   add_executable(sh2_tests tests/sh2_tests.cpp)
   target_link_libraries(sh2_tests PRIVATE tmcore)
   add_test(NAME sh2_tests COMMAND sh2_tests)
+  add_executable(vdp2_tests tests/vdp2_tests.cpp)
+  target_link_libraries(vdp2_tests PRIVATE tmcore)
+  add_test(NAME vdp2_tests COMMAND vdp2_tests)
+  add_executable(rewind_tests tests/rewind_tests.cpp)
+  target_link_libraries(rewind_tests PRIVATE tmcore)
+  add_test(NAME rewind_tests COMMAND rewind_tests)
 endif()

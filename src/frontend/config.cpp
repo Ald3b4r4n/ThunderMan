@@ -21,6 +21,7 @@ const ActionInfo kActions[ACT_COUNT] = {
     {"L", "l", PAD_L}, {"R", "r", PAD_R},
     {"Menu", "menu", 0}, {"Fast forward", "fast_forward", 0},
     {"Save state", "save_state", 0}, {"Load state", "load_state", 0}, {"Map", "map", 0},
+    {"Rewind", "rewind", 0}, {"Screenshot", "screenshot", 0},
 };
 
 std::string pad_to_string(int b) {
@@ -41,13 +42,13 @@ int pad_from_string(const std::string& s) {
 }  // namespace
 
 const char* touch_element_key(int e) {
-    static const char* const k[TE_COUNT] = {"dpad", "actions", "l", "r", "start", "menu", "display", "fast", "save", "load"};
+    static const char* const k[TE_COUNT] = {"dpad", "actions", "l", "r", "start", "menu", "display", "fast", "save", "load", "rewind"};
     return e >= 0 && e < TE_COUNT ? k[e] : "?";
 }
 
 void Config::reset_touch_layout() {
     for (auto& o : touch_off) o[0] = o[1] = 0.0f;
-    touch_size = 100;
+    touch_size = touch_size_dpad = touch_size_actions = touch_size_small = 100;
     touch_vpos = 0;
 }
 
@@ -68,6 +69,7 @@ void Config::default_keys() {
         SDL_SCANCODE_Q, SDL_SCANCODE_W,
         SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB,
         SDL_SCANCODE_F5, SDL_SCANCODE_F9, SDL_SCANCODE_M,
+        SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_F12,
     };
     std::copy(k, k + ACT_COUNT, keys);
 }
@@ -90,6 +92,8 @@ void Config::default_pad() {
         SDL_GAMEPAD_BUTTON_RIGHT_STICK,    // Fast forward <- right stick click
         kPadNone, kPadNone,                // save / load state: menu, or bind them
         kPadNone,                          // map: menu, or bind it
+        SDL_GAMEPAD_BUTTON_LEFT_STICK,     // Rewind <- left stick click
+        kPadNone,                          // screenshot: menu, or bind it
     };
     std::copy(p, p + ACT_COUNT, pad);
 }
@@ -134,6 +138,14 @@ void Config::load(const std::string& path) {
     get_b("touch_controls", touch_controls);
     get_b("touch_autohide", touch_autohide);
     get_i("touch_size", touch_size, 60, 140);
+    get_i("touch_size_dpad", touch_size_dpad, 60, 160);
+    get_i("touch_size_actions", touch_size_actions, 60, 160);
+    get_i("touch_size_small", touch_size_small, 60, 160);
+    get_b("touch_rewind", touch_rewind);
+    get_b("rewind", rewind);
+    get_i("rewind_seconds", rewind_seconds, 5, 120);
+    get_i("run_ahead", run_ahead, 0, 1);
+    get_b("rumble", rumble);
     get_i("touch_opacity", touch_opacity, 20, 100);
     get_i("touch_glow", touch_glow, 0, 100);
     get_i("touch_vpos", touch_vpos, -20, 20);
@@ -197,7 +209,11 @@ void Config::save(const std::string& path) const {
     f << "touch_controls=" << touch_controls << "\ntouch_autohide=" << touch_autohide << "\ntouch_size=" << touch_size
       << "\ntouch_opacity=" << touch_opacity << "\ntouch_glow=" << touch_glow << "\ntouch_vpos=" << touch_vpos
       << "\ntouch_haptics=" << touch_haptics << "\ntouch_mode=" << touch_mode
-      << "\ntouch_quick_states=" << touch_quick_states << "\n";
+      << "\ntouch_quick_states=" << touch_quick_states << "\ntouch_rewind=" << touch_rewind
+      << "\ntouch_size_dpad=" << touch_size_dpad << "\ntouch_size_actions=" << touch_size_actions
+      << "\ntouch_size_small=" << touch_size_small << "\n";
+    f << "rewind=" << rewind << "\nrewind_seconds=" << rewind_seconds << "\nrun_ahead=" << run_ahead
+      << "\nrumble=" << rumble << "\n";
     for (int e = 0; e < TE_COUNT; e++)
         f << "touch_off_" << touch_element_key(e) << "=" << touch_off[e][0] << "," << touch_off[e][1] << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";

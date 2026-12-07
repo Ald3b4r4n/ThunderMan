@@ -4,7 +4,7 @@
 // and the six action buttons (a ring: Y at 12 o'clock, then Z, C, B, A, X
 // clockwise) on the right. L and R sit above the two clusters, START in a strip
 // under the picture, Menu with quick save and quick load in the top-left corner,
-// display mode and fast forward in the top-right corner. Everything is sized from the screen height, so the
+// rewind (hold), display mode and fast forward in the top-right corner. Everything is sized from the screen height, so the
 // layout follows any resolution, aspect ratio or display cutout.
 #pragma once
 #include "core/common.h"
@@ -36,6 +36,7 @@ public:
     bool take_save() { return take(save_tap_); }   // quick save to the current slot
     bool take_load() { return take(load_tap_); }   // quick load of the current slot
     bool take_haptic() { return take(haptic_); }  // something was just pressed
+    bool rewind_held() const;                      // a finger is on the rewind button
 
     void draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, float dt);
 
@@ -54,7 +55,7 @@ public:
 private:
     struct Circle { float x, y, r; };
     struct Pill { float x, y, w, h; };
-    enum Owner { kNone, kDpad, kActions, kPills };
+    enum Owner { kNone, kDpad, kActions, kPills, kRewind };
     struct Finger { float x, y; Owner owner; };
 
     static bool take(bool& f) { const bool t = f; f = false; return t; }
@@ -69,8 +70,9 @@ private:
     float ww_ = 1, wh_ = 1;
     SDL_FRect picture_{0, 0, 1, 1};
     bool split_ = false;
-    Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{}, save_{}, load_{};
+    Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{}, save_{}, load_{}, rewind_{};
     bool quick_ = true;  // quick save / load buttons shown
+    bool rewind_on_ = true;  // rewind button shown
     Pill l_{}, r_{}, start_{};
     Circle act_[6]{};
     float off_[TE_COUNT][2] = {};
@@ -89,6 +91,7 @@ private:
     // Press animation, 0..1, per pad bit / tap button
     float anim_[16] = {};
     float anim_tap_[5] = {};  // Menu, display, fast, save, load
+    float anim_rewind_ = 0;
 };
 
 }  // namespace thunder

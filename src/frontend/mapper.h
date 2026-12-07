@@ -37,6 +37,7 @@ struct Mapper {
     // Level tracking from the disc reads: "/JUN/JUN01.DTA" -> "JUN01"
     std::string level;               // current level id, "" outside levels
     bool in_level = false;
+    u64 level_since = 0;             // frame the current level started on (rewind checks it)
     LevelMap map;                    // the current level's map
     std::string dir;                 // folder for the PNG files
 
