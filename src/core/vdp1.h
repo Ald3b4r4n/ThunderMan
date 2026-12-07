@@ -26,6 +26,8 @@ public:
     bool fb_8bit() const { return (tvmr_ & 1) != 0; }
 
     u64 commands_drawn = 0;
+    u64 pixels_plotted = 0, pixels_clipped = 0;
+    u64 cmd_counts[16]{};
 
 private:
     void draw_list();

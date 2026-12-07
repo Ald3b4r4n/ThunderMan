@@ -190,13 +190,20 @@ void CdBlock::tick(double seconds) {
             read_one_sector();
         }
     }
+    // The drive refreshes subcode Q at the sector rate whenever a disc is
+    // spinning (play, pause or seek), independent of host commands.
+    subq_accum_ += seconds;
+    if (subq_accum_ >= 1.0 / 75.0) {
+        subq_accum_ = 0;
+        if (status_ != ST_NODISC && status_ != ST_OPEN && status_ != ST_BUSY) hirq_ |= SCDQ;
+    }
+    // Periodic status report in CR1-4, only while the host is not talking to us.
     report_accum_ += seconds;
     if (report_accum_ >= 1.0 / 60.0) {
         report_accum_ = 0;
         if (since_cmd_ > 0.05 && xfer_ == Xfer::None) {
             report();
             cr_[0] |= 0x2000;  // PERI: periodic response
-            hirq_ |= SCDQ;
         }
     }
 }

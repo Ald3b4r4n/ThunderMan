@@ -25,12 +25,12 @@ high-level replacement for the BIOS. No BIOS image is needed.
 | SMPC: commands, INTBACK pad reading, RTC | done |
 | VDP1: sprites, distorted quads, polygons, lines, colour calculation | done (software) |
 | VDP2: NBG0-3 cell/bitmap, scroll/zoom, line scroll, priorities, colour calc/offset | done (software) |
-| 68EC000 sound CPU + SCSP synthesis | **next**: the game currently waits for the sound driver |
+| 68EC000 sound CPU (Musashi) + SCSP synthesis, CD-DA mix | done (effect DSP not yet) |
 | VDP2 rotation layers, windows | planned |
 | Enhancements: widescreen, high-resolution rendering, input remapping UI | planned |
 
-Current boot progress: the game initialises, the file system reads the disc, and
-start-up stops at the sound-driver handshake.
+Current boot progress: the game initialises, starts its sound driver, loads its data
+from the disc and renders its start-up screens. Gameplay has not been verified yet.
 
 ## Usage
 
@@ -84,3 +84,10 @@ uploads the Windows package.
 ## License
 
 MIT for the ThunderMan source code. See [LICENSE](LICENSE).
+
+## Third-party software
+
+ThunderMan links [SDL3](https://github.com/libsdl-org/SDL) (zlib licence) and the
+[Musashi](https://github.com/kstenerud/Musashi) 68000 core (MIT licence, includes
+SoftFloat). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the release zip
+includes their original licence files in `licenses/`.

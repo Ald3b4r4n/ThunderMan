@@ -132,11 +132,16 @@ int run_sdl(Saturn& s, Options& opt) {
             break;
         }
 
-        // CD-DA audio
+        // SCSP output (sound CPU + CD-DA mix). Drop audio while the device
+        // queue is already long (fast-forward) instead of drifting behind.
         if (audio) {
-            size_t n = s.cd.pull_cdda(abuf, 2048);
-            if (n && SDL_GetAudioStreamQueued(audio) < 44100 * 4 / 4)
-                SDL_PutAudioStreamData(audio, abuf, int(n * 4));
+            size_t n;
+            while ((n = s.scsp.pull_audio(abuf, 2048)) != 0) {
+                if (SDL_GetAudioStreamQueued(audio) < 44100 * 4 / 8)
+                    SDL_PutAudioStreamData(audio, abuf, int(n * 4));
+            }
+        } else {
+            while (s.scsp.pull_audio(abuf, 2048)) {}
         }
 
         // Video

@@ -90,6 +90,10 @@ void Saturn::run_frame() {
         }
         smpc.tick();
         cd.tick(line_seconds);
+        audio_acc += Scsp::kSampleRate * line_seconds;
+        const int samples = int(audio_acc);
+        audio_acc -= samples;
+        scsp.run_samples(samples);
     }
     frame_count++;
 }

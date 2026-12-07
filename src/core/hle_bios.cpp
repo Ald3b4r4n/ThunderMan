@@ -162,28 +162,40 @@ void HleBios::trap(Sh2& cpu, u16 op) {
         TM_LOG(Hle, "%s: unhandled interrupt, returning", cpu.name);
         return_from_interrupt(cpu);
         return;
-    case kSetUint:
-        cpu.write32(cpu.vbr + cpu.r[4] * 4, cpu.r[5] ? cpu.r[5] : stub_addr(kRte));
-        ret();
-        return;
-    case kGetUint:
-        cpu.r[0] = cpu.read32(cpu.vbr + cpu.r[4] * 4);
-        ret();
-        return;
-    case kSetSint: {
-        u32 v = cpu.r[4];
-        if (v >= 0x40 && v < 0x60) scu_handlers_[v - 0x40] = cpu.r[5];
-        else cpu.write32(cpu.vbr + v * 4, cpu.r[5] ? cpu.r[5] : stub_addr(kRte));
-        TM_LOG(Hle, "SYS_SETSINT(%02X, %08X)", v, cpu.r[5]);
+    // SYS_SETUINT registers a user function (ending in rts) that the BIOS
+    // dispatcher calls for SCU interrupts; SYS_SETSINT writes a raw vector
+    // (ending in rte) straight into the vector table.
+    case kSetUint: {
+        const u32 v = cpu.r[4];
+        if (v >= 0x40 && v < 0x60) {
+            scu_handlers_[v - 0x40] = cpu.r[5];
+            cpu.write32(cpu.vbr + v * 4, stub_addr(v - 0x40));
+        } else {
+            cpu.write32(cpu.vbr + v * 4, cpu.r[5] ? cpu.r[5] : stub_addr(kRte));
+        }
+        TM_LOG(Hle, "%s SYS_SETUINT(%02X, %08X)", cpu.name, v, cpu.r[5]);
         ret();
         return;
     }
-    case kGetSint: {
-        u32 v = cpu.r[4];
+    case kGetUint: {
+        const u32 v = cpu.r[4];
         cpu.r[0] = (v >= 0x40 && v < 0x60) ? scu_handlers_[v - 0x40] : cpu.read32(cpu.vbr + v * 4);
         ret();
         return;
     }
+    case kSetSint: {
+        const u32 v = cpu.r[4];
+        u32 h = cpu.r[5];
+        if (!h) h = (v >= 0x40 && v < 0x60) ? stub_addr(v - 0x40) : stub_addr(kRte);
+        cpu.write32(cpu.vbr + v * 4, h);
+        TM_LOG(Hle, "%s SYS_SETSINT(%02X, %08X)", cpu.name, v, cpu.r[5]);
+        ret();
+        return;
+    }
+    case kGetSint:
+        cpu.r[0] = cpu.read32(cpu.vbr + cpu.r[4] * 4);
+        ret();
+        return;
     case kChgSysCk:
         s_.smpc.clock_352 = (cpu.r[4] & 1) != 0;
         cpu.write32(0x06000324, cpu.r[4]);

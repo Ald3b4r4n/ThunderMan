@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "--headless") opt.headless_frames = std::atoi(next().c_str());
+        else if (a == "--dump-regs") opt.dump_regs = true;
         else if (a == "--dump-frame") opt.dump_frame = next();
         else if (a == "--cd-speed") opt.cd_speed = std::atof(next().c_str());
         else if (a == "--scale") opt.scale = std::max(1, std::atoi(next().c_str()));
@@ -118,6 +119,23 @@ int main(int argc, char** argv) {
             (unsigned long long)sat->cd.commands, (unsigned long long)sat->cd.sectors_read,
             (unsigned long long)sat->vdp1.commands_drawn, sat->vdp2.display_on(), sat->vdp2.frame_w,
             sat->vdp2.frame_h, (unsigned long long)sat->bus.unmapped_accesses);
+        if (opt.dump_regs) {
+            const u16* r = sat->vdp2.raw_regs();
+            for (int i = 0; i < 0x90; i++)
+                std::fprintf(stderr, "%s%03X:%04X", (i % 8) ? " " : (i ? "\nvdp2 " : "vdp2 "), i * 2, r[i]);
+            size_t nz = 0;
+            const u8* fb = sat->vdp1.display_fb();
+            for (size_t i = 0; i < 0x40000; i++) nz += fb[i] != 0;
+            size_t cz = 0;
+            for (size_t i = 0; i < 0x1000; i++) cz += sat->vdp2.cram()[i] != 0;
+            size_t dz = 0;
+            const u8* dfb = sat->vdp1.fb_raw(0) == fb ? sat->vdp1.fb_raw(1) : sat->vdp1.fb_raw(0);
+            for (size_t i = 0; i < 0x40000; i++) dz += dfb[i] != 0;
+            std::fprintf(stderr, "\nvdp1 display fb nonzero=%zu draw fb nonzero=%zu  cram nonzero=%zu  plotted=%llu clipped=%llu\nvdp1 cmds:",
+                         nz, dz, cz, (unsigned long long)sat->vdp1.pixels_plotted, (unsigned long long)sat->vdp1.pixels_clipped);
+            for (int i = 0; i < 16; i++) std::fprintf(stderr, " %X=%llu", i, (unsigned long long)sat->vdp1.cmd_counts[i]);
+            std::fprintf(stderr, "\n");
+        }
         if (!opt.dump_frame.empty()) write_ppm(*sat, opt.dump_frame);
         return 0;
     }

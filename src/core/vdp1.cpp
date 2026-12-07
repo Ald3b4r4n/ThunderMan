@@ -3,6 +3,7 @@
 #include "core/saturn.h"
 #include <algorithm>
 #include <cstdlib>
+#include <cstdio>
 #include <functional>
 
 namespace thunder {
@@ -97,7 +98,8 @@ static inline u16 gouraud_apply(u16 c, u16 g) {
 }
 
 void Vdp1::plot(int x, int y, u16 color, u16 pmod, u16 gouraud) {
-    if (!clip(x, y, pmod)) return;
+    if (!clip(x, y, pmod)) { pixels_clipped++; return; }
+    pixels_plotted++;
     if ((pmod & 0x0100) && ((x ^ y) & 1)) return;  // mesh
     u8* p = draw_fb() + (y * 512 + x) * 2;
     if (pmod & 0x8000) {  // MSB on: only set bit 15 of the existing pixel
@@ -338,6 +340,7 @@ void Vdp1::draw_list() {
         if (ctrl & 0x8000) break;  // END
         const int jp = (ctrl >> 12) & 7;
         if (!(jp & 4)) {
+            cmd_counts[ctrl & 0xF]++;
             switch (ctrl & 0xF) {
             case 0x0: cmd_normal_sprite(c); break;
             case 0x1: cmd_scaled_sprite(c); break;

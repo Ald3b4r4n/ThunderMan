@@ -11,6 +11,7 @@ struct Options {
     std::string save_dir = "saves";
     int headless_frames = -1;      // >= 0: run without a window for N frames
     std::string dump_frame;        // headless: write the last frame as PPM
+    bool dump_regs = false;        // headless: print VDP1/VDP2 state at exit
     double cd_speed = 1.0;
     int scale = 3;
     bool fullscreen = false;

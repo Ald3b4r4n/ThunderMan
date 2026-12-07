@@ -45,6 +45,7 @@ struct Saturn {
     BackupLib backup_lib;
 
     u64 frame_count = 0;
+    double audio_acc = 0.0;  // fractional SCSP samples owed
     std::string game_id;
 
     static constexpr int kLinesPerFrame = 263;

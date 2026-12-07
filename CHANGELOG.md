@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.0 - 2026-12-06
+
+Sound hardware, and the game now gets through start-up and draws its first screens.
+
+- 68EC000 sound CPU, using the Musashi core (MIT), running at 11.2896 MHz in step
+  with the SCSP sample clock. Started and stopped through SMPC SNDON/SNDOFF.
+- SCSP: 512 KB sound RAM, full register file, timers A/B/C, 68000 and main-CPU
+  interrupt logic (SCU sound request), SCSP DMA, and 32-slot PCM synthesis: 8/16-bit
+  samples, loop modes, pitch, ADSR envelope, total level, FM through the sound stack,
+  pitch/amplitude LFO, noise, direct output with pan and master volume.
+- CD-DA is now mixed through the SCSP external inputs (EFSDL/EFPAN of slots 16/17),
+  and the SDL frontend plays the SCSP output.
+- HLE BIOS fix: SYS_SETUINT now registers user handlers with the BIOS interrupt
+  dispatcher, and SYS_SETSINT writes raw vectors. They were swapped, so the game's
+  VBlank handlers never ran correctly.
+- CD block fix: subcode-Q updates (HIRQ.SCDQ) are now raised at 75 Hz while a disc
+  is spinning, even when the host polls the drive status continuously.
+- `--dump-regs` headless diagnostic for VDP1/VDP2 state.
+- Third-party licence files are now shipped in the release zip.
+
+Known state: the game boots, loads its data and renders its start-up screens. The
+SCSP effect DSP (reverb), VDP2 rotation layers and windows are not emulated yet,
+and gameplay has not been verified.
+
 ## 0.1.0 - 2026-12-06
 
 First public pre-alpha: the runtime foundation.

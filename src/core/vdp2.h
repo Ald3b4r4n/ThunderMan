@@ -36,6 +36,7 @@ public:
 
     u64 lines_rendered = 0;
     bool display_on() const { return (regs_[0] & 0x8000) != 0; }
+    const u16* raw_regs() const { return regs_; }
 
 private:
     struct Pixel {

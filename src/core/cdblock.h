@@ -83,6 +83,7 @@ private:
     u8 repeat_max_ = 0, repeat_cnt_ = 0;
     double read_accum_ = 0;
     double report_accum_ = 0;
+    double subq_accum_ = 0;
     double since_cmd_ = 0;
 
     static constexpr int kMaxBlocks = 200;
