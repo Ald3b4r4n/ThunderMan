@@ -265,6 +265,13 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
     if (o != kNone) fingers_[f.fingerID] = {x, y, o};
 }
 
+constexpr float kConfirmTime = 1.1f;
+
+void TouchHud::confirm(bool save, bool ok) {
+    confirm_[save ? 0 : 1] = kConfirmTime;
+    confirm_ok_[save ? 0 : 1] = ok;
+}
+
 bool TouchHud::rewind_held() const {
     for (const auto& [id, fg] : fingers_)
         if (fg.owner == kRewind) return true;
@@ -491,28 +498,53 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         }
     }
 
-    // Quick save: a floppy disk; quick load: an arrow turning back. The slot they
-    // use is on a small badge.
+    // Quick save: a floppy disk; quick load: an arrow turning back. "SAVE 1" /
+    // "LOAD 1" under them names the slot. After a tap the button shows the outcome.
     if (quick_) {
-        auto badge = [&](const Circle& b) {
-            char num[4];
-            std::snprintf(num, sizeof(num), "%d", std::clamp(c.state_slot, 1, kStateSlots));
-            const float br = b.r * 0.42f, bx = b.x + b.r * 0.72f, by = b.y + b.r * 0.72f;
-            dl->AddCircleFilled(ImVec2(bx, by), br, p.c(112, 70, 236, 0.97f), 24);
-            dl->AddCircle(ImVec2(bx, by), br, p.c(214, 200, 255, 0.9f), 24, std::max(1.0f, br * 0.12f));
-            text(num, bx, by, br * 1.45f, p.c(255, 255, 255, 1.0f));
+        const int slot = std::clamp(c.state_slot, 1, kStateSlots);
+        auto label = [&](const Circle& b, const char* word, float alpha) {
+            char t[16];
+            std::snprintf(t, sizeof(t), "%s %d", word, slot);
+            text(t, b.x, b.y + b.r * 1.45f, b.r * 0.5f, p.c(226, 226, 255, alpha));
+        };
+        // Returns true while the confirmation is shown (it replaces the icon).
+        auto confirmation = [&](const Circle& b, int i, int r, int g, int bl) {
+            if (confirm_[i] <= 0.0f) return false;
+            confirm_[i] = std::max(0.0f, confirm_[i] - dt);
+            const float t = confirm_[i] / kConfirmTime;  // 1 -> 0
+            const bool ok = confirm_ok_[i];
+            if (!ok) { r = 232; g = 64; bl = 76; }
+            const float fade = std::min(1.0f, t * 3.0f);
+            // A ring spreading out, the button filled with the colour, a tick or a cross
+            const float grow = 1.0f + (1.0f - t) * 1.1f;
+            dl->AddCircle(ImVec2(b.x, b.y), b.r * grow, p.c(r, g, bl, 0.9f * t), 48, b.r * 0.14f);
+            dl->AddCircleFilled(ImVec2(b.x, b.y), b.r * 0.98f, p.c(r, g, bl, 0.95f * fade), 48);
+            const ImU32 mark = p.c(255, 255, 255, fade);
+            const float w = std::max(2.0f, b.r * 0.17f), k2 = b.r;
+            if (ok) {
+                const ImVec2 pts[3] = {ImVec2(b.x - k2 * 0.4f, b.y + k2 * 0.02f), ImVec2(b.x - k2 * 0.1f, b.y + k2 * 0.32f),
+                                       ImVec2(b.x + k2 * 0.42f, b.y - k2 * 0.3f)};
+                dl->AddPolyline(pts, 3, mark, w);
+            } else {
+                dl->AddLine(ImVec2(b.x - k2 * 0.3f, b.y - k2 * 0.3f), ImVec2(b.x + k2 * 0.3f, b.y + k2 * 0.3f), mark, w);
+                dl->AddLine(ImVec2(b.x + k2 * 0.3f, b.y - k2 * 0.3f), ImVec2(b.x - k2 * 0.3f, b.y + k2 * 0.3f), mark, w);
+            }
+            return fade >= 0.99f;
         };
         round_button(save_, anim_tap_[3], false);
-        {
+        label(save_, "SAVE", 0.9f);
+        if (!confirmation(save_, 0, 52, 196, 110)) {
             const float s = save_.r * 0.9f, t = std::max(1.2f, save_.r * 0.1f);
             const ImVec2 a(save_.x - s * 0.5f, save_.y - s * 0.5f), b(save_.x + s * 0.5f, save_.y + s * 0.5f);
             dl->AddRect(a, b, icon, s * 0.14f, t);
             dl->AddRectFilled(ImVec2(a.x + s * 0.24f, a.y + t * 0.5f), ImVec2(b.x - s * 0.2f, a.y + s * 0.34f), icon, s * 0.04f);  // shutter
             dl->AddRect(ImVec2(a.x + s * 0.2f, a.y + s * 0.56f), ImVec2(b.x - s * 0.2f, b.y - t * 0.5f), icon, s * 0.06f, t * 0.8f);  // label
-            badge(save_);
         }
         round_button(load_, anim_tap_[4], false);
-        {
+        label(load_, "LOAD", load_ready_ ? 0.9f : 0.4f);
+        if (!confirmation(load_, 1, 64, 150, 255)) {
+            // Dimmed while the slot is empty
+            const ImU32 icon = load_ready_ ? p.c(240, 242, 255, 0.95f) : p.c(240, 242, 255, 0.35f);
             const float r = load_.r * 0.4f, t = std::max(1.3f, load_.r * 0.11f);
             dl->PathArcTo(ImVec2(load_.x, load_.y), r, kPi * 1.15f, kPi * 2.85f, 32);
             dl->PathStroke(icon, t);
@@ -521,7 +553,6 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
             const float h = load_.r * 0.24f;
             dl->AddTriangleFilled(ImVec2(tip.x - h * 0.75f, tip.y - h * 0.15f), ImVec2(tip.x + h * 0.55f, tip.y - h * 0.35f),
                                   ImVec2(tip.x - h * 0.1f, tip.y + h * 0.85f), icon);
-            badge(load_);
         }
     }
 

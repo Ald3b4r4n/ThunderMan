@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1 - 2026-12-07
+
+Clear feedback from the quick save and quick load buttons.
+
+- Android: after a tap the button itself shows how it went: green with a tick for
+  a save, blue with a tick for a load, red with a cross when it failed (an empty
+  slot, a write error), with a ring spreading out; the phone gives a firm buzz
+  (a long, softer one on failure) when Vibration is on.
+- The round badge with the slot number looked like a notification that never went
+  away. It is replaced by "SAVE 1" / "LOAD 1" under the buttons, and the load
+  button is dimmed while its slot is empty.
+
 ## 1.0.0 - 2026-12-07
 
 ThunderMan leaves pre-release: rewind, run-ahead, vibration on hits, screenshots,

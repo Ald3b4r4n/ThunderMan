@@ -134,8 +134,9 @@ F11 or Alt+Enter toggles fullscreen.
    shows its "All files access" screen), then pick the `.cue` file.
 4. Play with the on-screen controls or a Bluetooth/USB controller. The D-pad is on
    the left, the six buttons (a ring: Y, Z, C, B, A, X) on the right, L and R above
-   them, START under the picture; Menu, quick save and quick load (the slot is on
-   their badge) are in the top-left corner, rewind (hold it), picture mode and fast
+   them, START under the picture; Menu, quick save and quick load ("SAVE 1" / "LOAD 1"
+   under them name the slot; the button turns green or blue with a tick, and the
+   phone buzzes, when it worked) are in the top-left corner, rewind (hold it), picture mode and fast
    forward in the top-right one. The touch controls hide while a controller is used
    and come back on a touch. Size (overall, and for the D-pad, the buttons and the
    small buttons on their own), opacity, lighting, height, vibration and a

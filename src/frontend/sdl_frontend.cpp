@@ -793,8 +793,19 @@ int run_sdl(Saturn& s, Options& opt) {
         // Touch controls: Menu, display mode and fast forward buttons, vibration
         if (app.touch.take_menu()) set_menu(app, true);
         if (app.touch.take_fast()) app.fast = !app.fast;
-        if (app.touch.take_save() && app.booted) app.save_state_slot(app.cfg.state_slot);
-        if (app.touch.take_load() && app.booted) app.load_state_slot(app.cfg.state_slot);
+        // Quick save / load buttons: the button shows how it went, and the phone confirms it
+        for (const bool save : {true, false}) {
+            if (!(save ? app.touch.take_save() : app.touch.take_load()) || !app.booted) continue;
+            const bool ok = save ? app.save_state_slot(app.cfg.state_slot) : app.load_state_slot(app.cfg.state_slot);
+            app.touch.confirm(save, ok);
+#if defined(__ANDROID__)
+            if (app.cfg.touch_haptics) {
+                if (ok) android::haptic_event(55, 255);
+                else android::haptic_event(220, 140);
+            }
+#endif
+        }
+        app.touch.set_load_ready(app.slots[std::clamp(app.cfg.state_slot, 1, kStateSlots)].exists);
         if (app.touch.take_display()) {
             app.cfg.touch_mode = (app.cfg.touch_mode + 1) % TOUCH_MODE_COUNT;
             app.cfg.save(app.cfg_path);

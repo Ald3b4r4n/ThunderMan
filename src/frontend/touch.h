@@ -37,6 +37,10 @@ public:
     bool take_load() { return take(load_tap_); }   // quick load of the current slot
     bool take_haptic() { return take(haptic_); }  // something was just pressed
     bool rewind_held() const;                      // a finger is on the rewind button
+    // Outcome of a quick save (`save`) or quick load, shown on its button for a
+    // moment: green or blue with a tick, red with a cross when it failed.
+    void confirm(bool save, bool ok);
+    void set_load_ready(bool ready) { load_ready_ = ready; }  // the quick slot holds a state
 
     void draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, float dt);
 
@@ -92,6 +96,9 @@ private:
     float anim_[16] = {};
     float anim_tap_[5] = {};  // Menu, display, fast, save, load
     float anim_rewind_ = 0;
+    float confirm_[2] = {};          // seconds of confirmation left: save, load
+    bool confirm_ok_[2] = {true, true};
+    bool load_ready_ = true;
 };
 
 }  // namespace thunder
