@@ -1004,6 +1004,14 @@ void page_settings(App& app) {
         if (toggle("##vsync", &c.vsync)) { SDL_SetRenderVSync(app.ren, c.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED); dirty = true; }
         row("Show FPS", "Frame counter in the corner while playing.");
         dirty |= toggle("##fps", &c.show_fps);
+        row("Minimap", "The level map in the top right corner while playing: Rayman, the camera and the cages, "
+                       "live. A tap or a click on it opens the map page.");
+        dirty |= toggle("##minimap", &c.minimap);
+        if (c.minimap) {
+            row("Minimap size", "How much of the picture it takes.");
+            static const char* const kSizes[] = {"Small", "Medium", "Large"};
+            dirty |= segmented("minisize", kSizes, 3, &c.minimap_size);
+        }
         ImGui::EndTable();
     }
 
@@ -2492,6 +2500,109 @@ bool App::ui_capture_event(const SDL_Event& e) {
     return e.type == SDL_EVENT_GAMEPAD_BUTTON_UP || e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION;
 }
 
+// The live minimap: the whole map of the level being played in the top right corner of
+// the picture, with Rayman, the camera frame and the level's cages as they are right
+// now. A long level shows the part around Rayman. A tap or a click opens the map page.
+void draw_minimap(App& app, ImDrawList* fg, bool hud) {
+    Mapper& mp = app.mapper;
+    LevelMap& m = mp.map;
+    if (!app.cfg.minimap || !mp.in_level || !mp.cam_valid || !mp.full || m.empty() || m.id != mp.level) return;
+    const SDL_FRect pic = app.game_rect;
+    if (pic.w < 96 || pic.h < 96) return;
+    const float mw = float(m.x1 - m.x0), mh = float(m.y1 - m.y0);
+    if (mw <= 0 || mh <= 0) return;
+
+    // The map as a texture, made again only when the map changes
+    if (app.mini_id != m.id || app.mini_version != m.version) {
+        if (app.mini_tex) SDL_DestroyTexture(app.mini_tex);
+        app.mini_tex = nullptr;
+        int w = 0, h = 0;
+        std::vector<u32> img = m.flatten(w, h);
+        if (w > 0 && h > 0) {
+            app.mini_tex = make_texture(app, std::move(img), w, h, app.mini_tex_w, app.mini_tex_h);
+            if (app.mini_tex) SDL_SetTextureScaleMode(app.mini_tex, SDL_SCALEMODE_LINEAR);
+        }
+        app.mini_id = m.id;
+        app.mini_version = m.version;
+    }
+    if (!app.mini_tex) return;
+
+    // Which cages are open, twice a second
+    CageTracker& ct = mp.cages;
+    if (app.s.frame_count >= app.mini_cage_frame + 30 || app.s.frame_count < app.mini_cage_frame) {
+        app.mini_cage_frame = app.s.frame_count;
+        ct.scan(app.s.disc);
+        ct.update(app.s);
+    }
+
+    // Size: a share of the picture's width, at most 45% of its height. A map too long
+    // for that shows about five screens around Rayman instead of all of it.
+    const float s = app.ui_scale;
+    static const float kShare[3] = {0.20f, 0.28f, 0.36f};
+    const float box_w = pic.w * kShare[std::clamp(app.cfg.minimap_size, 0, 2)], box_h = pic.h * 0.45f;
+    const float sw = float(std::max(app.s.vdp2.frame_w, 1)), sh = float(std::max(app.s.vdp2.frame_h, 1));
+    const float zmin = std::min(box_w / (5 * sw), box_h / (5 * sh));
+    const float z = std::max(std::min(box_w / mw, box_h / mh), zmin);
+    const float vw = std::min(box_w, mw * z), vh = std::min(box_h, mh * z);
+    float vx = float(mp.ray_x) - vw / z * 0.5f, vy = float(mp.ray_y) - vh / z * 0.5f;
+    vx = std::clamp(vx, float(m.x0), std::max(float(m.x0), float(m.x1) - vw / z));
+    vy = std::clamp(vy, float(m.y0), std::max(float(m.y0), float(m.y1) - vh / z));
+
+    // Right of the picture, under the game's own counters (lives, tings) and, when the
+    // touch controls lie over the picture, under their row of buttons along the top
+    const float pad = 3 * s, mgn = 10 * s;
+    float top = pic.y + pic.h * 0.15f;
+    if (hud && !app.touch.split()) top = std::max(top, app.touch.top_row_bottom());
+    const ImVec2 a(pic.x + pic.w - mgn - vw - 2 * pad, top);
+    const ImVec2 b(a.x + vw + 2 * pad, a.y + vh + 2 * pad);
+    app.mini_rect = {a.x, a.y, b.x - a.x, b.y - a.y};
+    fg->AddRectFilled(a, b, rgba(14, 12, 34, 228), 6 * s);
+    const ImVec2 o(a.x + pad, a.y + pad);
+    const ImVec2 uv0((vx - m.x0) / mw, (vy - m.y0) / mh), uv1((vx + vw / z - m.x0) / mw, (vy + vh / z - m.y0) / mh);
+    fg->PushClipRect(o, ImVec2(o.x + vw, o.y + vh), true);
+    fg->AddImage(tex_id(app.mini_tex), o, ImVec2(o.x + vw, o.y + vh), uv0, uv1, rgba(255, 255, 255, 225));
+    auto at = [&](float x, float y) { return ImVec2(o.x + (x - vx) * z, o.y + (y - vy) * z); };
+
+    // Camera frame
+    fg->AddRect(at(float(mp.cam_x), float(mp.cam_y)), at(float(mp.cam_x) + sw, float(mp.cam_y) + sh),
+                rgba(255, 255, 255, 140), 0, 1.2f * s);
+    // Cages of this map: closed ones pulse
+    const CageLevel* lv = ct.scanned ? ct.level_of(m.id) : nullptr;
+    const float t = float(ImGui::GetTime());
+    if (lv) {
+        const float pulse = 0.5f + 0.5f * std::sin(t * 5.0f);
+        const float r = std::clamp(7 * s * std::sqrt(z / 0.3f), 4 * s, 9 * s);
+        for (const Cage& c : lv->cages) {
+            if (c.map != m.id) continue;
+            const ImVec2 cp = at(float(c.x), float(c.y));
+            const bool open = ct.known && c.open;
+            if (!open) fg->AddCircle(cp, r + (2 + 3 * pulse) * s, rgba(255, 210, 63, int(200 - 120 * pulse)), 20, 2.0f * s);
+            draw_cage_icon(fg, cp, r, open, 0.95f);
+        }
+    }
+    // Rayman
+    const ImVec2 rp = at(float(mp.ray_x), float(mp.ray_y));
+    const float pulse = 0.5f + 0.5f * std::sin(t * 6.0f);
+    fg->AddCircleFilled(rp, (5 + 3 * pulse) * s, rgba(255, 210, 63, int(90 + 80 * pulse)));
+    fg->AddCircleFilled(rp, 3.8f * s, kAccentU);
+    fg->AddCircle(rp, 3.8f * s, rgba(26, 22, 8), 0, 1.6f * s);
+    fg->PopClipRect();
+    fg->AddRect(a, b, rgba(150, 126, 255, 150), 6 * s, 1.5f * s);
+
+    // The level's cage count under it
+    if (lv && ct.known && !lv->cages.empty()) {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "Cages %d / %d", lv->opened, int(lv->cages.size()));
+        const float fs = 13.0f * s;
+        const ImVec2 ts = app.font_bold->CalcTextSizeA(fs, FLT_MAX, 0.0f, buf);
+        const ImVec2 p(b.x - ts.x - 2 * s, b.y + 3 * s);
+        fg->AddText(app.font_bold, fs, ImVec2(p.x + 1, p.y + 1), rgba(0, 0, 0, 200), buf);
+        fg->AddText(app.font_bold, fs, p, lv->opened >= int(lv->cages.size()) ? rgba(120, 230, 160) : rgba(255, 214, 90), buf);
+    }
+
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMouseHoveringRect(a, b, false)) app.mini_tap = true;
+}
+
 void App::ui_frame() {
     int ww = 0, wh = 0;
     SDL_GetWindowSize(win, &ww, &wh);
@@ -2528,6 +2639,8 @@ void App::ui_frame() {
     if (touch_edit) touch_editor(*this);
     else if (menu_open || !booted) draw_menu(*this);
     const bool hud = touch_ui && (touch_edit || (booted && !menu_open && touch_visible()));
+    mini_rect = {0, 0, 0, 0};
+    if (booted && !menu_open && !touch_edit) draw_minimap(*this, fg, hud);
     if (hud) touch.draw(fg, font_bold, cfg, fast, ImGui::GetIO().DeltaTime);
     if (booted && !menu_open && cfg.show_fps) {
         char buf[32];

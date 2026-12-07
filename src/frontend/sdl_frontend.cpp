@@ -335,6 +335,13 @@ void App::draw_game() {
         }
     }
     const SDL_FRect dst{std::floor(ax + (aw - dw) / 2), std::floor(ay + (ah - dh) / 2), std::floor(dw), std::floor(dh)};
+    {
+        // The same rectangle in window coordinates, for the overlays drawn over the picture
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(win, &ww, &wh);
+        const float kx = float(std::max(ww, 1)) / float(std::max(ow, 1)), ky = float(std::max(wh, 1)) / float(std::max(oh, 1));
+        game_rect = {dst.x * kx, dst.y * ky, dst.w * kx, dst.h * ky};
+    }
     const SDL_FRect src{0, 0, float(w), float(h)};
 
     int filter = cfg.filter;
@@ -720,6 +727,11 @@ int run_sdl(Saturn& s, Options& opt) {
                 } else if (app.booted && !app.menu_open) {
                     // A touch brings the controls back after a controller was used
                     if (e.type == SDL_EVENT_FINGER_DOWN && app.cfg.touch_controls) app.touch.used = true;
+                    // A tap on the minimap opens the map page
+                    if (e.type == SDL_EVENT_FINGER_DOWN && app.mini_rect.w > 0) {
+                        const SDL_FPoint fp{e.tfinger.x * ww, e.tfinger.y * wh};
+                        if (SDL_PointInRectFloat(&fp, &app.mini_rect)) app.mini_tap = true;
+                    }
                     app.touch.finger(e.tfinger, e.type, app.touch_visible());
                 } else {
                     app.touch_menu.finger(e.tfinger, e.type, float(ww), float(wh), density);
@@ -993,6 +1005,10 @@ int run_sdl(Saturn& s, Options& opt) {
         app.touch_menu.frame(ImGui::GetIO().DeltaTime);  // finger and wheel scrolling
         if (scroll_log) TouchMenu::log_scroll(loop_no);
         app.ui_frame();
+        if (app.mini_tap) {
+            app.mini_tap = false;
+            hotkey(app, ACT_MAP);
+        }
         ImGui::Render();
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), app.ren);
         loop_no++;

@@ -134,6 +134,16 @@ struct App {
     bool map_focus = false;     // centre the level map on (map_focus_x, map_focus_y) next time
     int map_focus_x = 0, map_focus_y = 0;
 
+    // Live minimap while playing
+    SDL_FRect game_rect{0, 0, 0, 0};  // where the picture was drawn, in window coordinates
+    SDL_Texture* mini_tex = nullptr;
+    int mini_tex_w = 0, mini_tex_h = 0;
+    u64 mini_version = ~0ull;
+    std::string mini_id;
+    u64 mini_cage_frame = 0;    // last frame the cages were read from the game
+    bool mini_tap = false;      // the minimap was tapped: open the map page
+    SDL_FRect mini_rect{0, 0, 0, 0};  // where it is on screen (empty when hidden)
+
     // Fonts
     ImFont* font_body = nullptr;
     ImFont* font_bold = nullptr;

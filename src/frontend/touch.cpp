@@ -173,6 +173,7 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
 
     // Corners: Menu top left; display mode and fast forward top right
     const float top = st + m * 0.55f + ru;
+    top_row_bottom_ = top + ru * 1.9f;  // with the labels under the buttons
     x = std::max(sl + m * 0.6f + ru, dx - Rd + ru); y = top;
     anchor(TE_MENU, x, y);
     menu_ = {x, y, ru};

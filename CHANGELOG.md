@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0 - 2026-12-07
+
+A live minimap while playing.
+
+- Minimap: the whole map of the level being played in the top right corner of the
+  picture, under the game's own counters, with Rayman's position updated every
+  frame, the camera frame (the part of the level on screen) and the map's Electoon
+  cages (closed ones pulse), plus the level's cage count under it. A map too long
+  for the corner shows about five screens around Rayman and follows him. A click,
+  or a tap on Android, opens the map page.
+- Settings > Display: Minimap (on by default) and its size (small, medium, large).
+
 ## 1.1.0 - 2026-12-07
 
 Whole level maps, an Electoon cage tracker, a map button on the touch controls.

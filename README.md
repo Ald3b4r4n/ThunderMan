@@ -33,7 +33,7 @@ Forest included) on Windows and Android. Development is tracked in
 | Android (arm64): touch controls, Bluetooth/USB controllers, the same menu and options | done (beta) |
 | Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
 | GPU shader filters: xBR, AMD FSR 1 (EASU + RCAS), CRT | done (Vulkan) |
-| Save states (8 slots + automatic resume point), whole level maps, world map, Electoon cage tracker | done |
+| Save states (8 slots + automatic resume point), whole level maps, live minimap, world map, Electoon cage tracker | done |
 | Rewind (up to 60 s), run-ahead (1 frame), vibration on hits, screenshots | done |
 | Enhancements: widescreen, high-resolution rendering | planned |
 
@@ -99,6 +99,11 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
   have a green tick. The world map shows the count for every level and every map.
   Where the cages are comes from the disc's level files; which are opened, from the
   game's own memory.
+- While you play, a **minimap** in the top right corner of the picture shows the
+  whole map with Rayman moving on it live, the part of the level on screen and the
+  map's cages, with the level's cage count under it. A long level shows the part
+  around Rayman. A click or a tap on it opens the map page. Settings > Display >
+  Minimap turns it off or changes its size.
 - **Backspace** (hold) rewinds: the last 20 seconds of play are kept (10 to 60 in
   Settings > Play) and the game runs backwards, twice as fast, while you hold it.
   A fall into a pit is undone in a second. Rewind can be turned off in Settings.

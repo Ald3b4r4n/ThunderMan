@@ -25,6 +25,8 @@ public:
     // Where the picture goes: between the controls (split layout) or the whole window.
     SDL_FRect picture_area() const { return picture_; }
     bool split() const { return split_; }
+    // Below the row of small buttons along the top (Menu, quick save ..., fast forward)
+    float top_row_bottom() const { return top_row_bottom_; }
 
     // Finger events while playing. `active`: the controls are on screen.
     void finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active);
@@ -76,6 +78,7 @@ private:
     SDL_FRect picture_{0, 0, 1, 1};
     bool split_ = false;
     Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{}, save_{}, load_{}, rewind_{}, map_{};
+    float top_row_bottom_ = 0;
     bool map_on_ = true;  // map button shown
     bool quick_ = true;  // quick save / load buttons shown
     bool rewind_on_ = true;  // rewind button shown

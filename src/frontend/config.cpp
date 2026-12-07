@@ -127,6 +127,8 @@ void Config::load(const std::string& path) {
     get_i("config_version", version, 1, 100);
     if (version < 2 && renderer == "vulkan") renderer = "gpu";  // 0.4 default; "gpu" adds the shaders
     get_b("show_fps", show_fps);
+    get_b("minimap", minimap);
+    get_i("minimap_size", minimap_size, 0, 2);
     get_i("filter", filter, 0, FILTER_COUNT - 1);
     get_i("aspect", aspect, 0, ASPECT_COUNT - 1);
     get_b("integer_scale", integer_scale);
@@ -203,6 +205,7 @@ void Config::save(const std::string& path) const {
     f << "cd_speed=" << cd_speed << "\n";
     f << "scale=" << scale << "\nfullscreen=" << fullscreen << "\nvsync=" << vsync << "\n";
     f << "renderer=" << renderer << "\nshow_fps=" << show_fps << "\n";
+    f << "minimap=" << minimap << "\nminimap_size=" << minimap_size << "\n";
     f << "filter=" << filter << "\naspect=" << aspect << "\ninteger_scale=" << integer_scale << "\n";
     f << "scanlines=" << scanlines << "\nfsr_sharpness=" << fsr_sharpness << "\ncrt_mask=" << crt_mask << "\n";
     f << "volume=" << volume << "\nmusic_volume=" << music_volume << "\n";

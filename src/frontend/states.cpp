@@ -198,6 +198,9 @@ void App::free_textures() {
     if (map_tex) SDL_DestroyTexture(map_tex);
     map_tex = nullptr;
     map_tex_version = ~0ull;
+    if (mini_tex) SDL_DestroyTexture(mini_tex);
+    mini_tex = nullptr;
+    mini_version = ~0ull;
     for (auto& [k, t] : map_thumbs)
         if (t) SDL_DestroyTexture(t);
     map_thumbs.clear();

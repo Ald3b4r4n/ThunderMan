@@ -50,6 +50,8 @@ struct Config {
     bool vsync = false;         // off: the emulator paces itself at 59.94 Hz
     std::string renderer = "gpu";  // SDL render driver name, "" = automatic. "gpu" = SDL GPU on Vulkan
     bool show_fps = false;
+    bool minimap = true;        // the live level map in a corner of the picture
+    int minimap_size = 1;       // 0 small, 1 medium, 2 large
 
     // Graphics
     int filter = FILTER_SHARP_BILINEAR;
