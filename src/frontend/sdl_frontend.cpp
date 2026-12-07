@@ -13,12 +13,56 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <sstream>
 
 namespace thunder {
 
 namespace {
 
 constexpr Uint64 kFrameNs = 16683333;  // 59.94 Hz
+
+// TM_UI_EVENTS: scripted finger input for desktop tests, counted in loop
+// iterations. Events are separated by ';', fields by ':' (x, y: 0..1):
+//   loop:d:x:y:id   finger down     loop:m:x:y:id   move     loop:u:x:y:id   up
+//   loop:s:x0:y0:x1:y1:id:loops     a swipe (down, moves, up)
+struct ScriptedFinger {
+    int loop;
+    Uint32 type;
+    float x, y;
+    int id;
+};
+
+std::vector<ScriptedFinger> parse_ui_events(const char* spec) {
+    std::vector<ScriptedFinger> out;
+    if (!spec) return out;
+    std::stringstream all(spec);
+    std::string ev;
+    while (std::getline(all, ev, ';')) {
+        std::vector<std::string> f;
+        std::stringstream one(ev);
+        std::string part;
+        while (std::getline(one, part, ':')) f.push_back(part);
+        if (f.size() < 5) continue;
+        const int loop = std::atoi(f[0].c_str());
+        const char kind = f[1].empty() ? '?' : f[1][0];
+        auto num = [&](size_t i) { return i < f.size() ? float(std::atof(f[i].c_str())) : 0.0f; };
+        if (kind == 's' && f.size() >= 8) {
+            const float x0 = num(2), y0 = num(3), x1 = num(4), y1 = num(5);
+            const int id = std::atoi(f[6].c_str()), n = std::max(1, std::atoi(f[7].c_str()));
+            out.push_back({loop, SDL_EVENT_FINGER_DOWN, x0, y0, id});
+            for (int i = 1; i <= n; i++) {
+                const float t = float(i) / n;
+                out.push_back({loop + i, SDL_EVENT_FINGER_MOTION, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, id});
+            }
+            out.push_back({loop + n, SDL_EVENT_FINGER_UP, x1, y1, id});
+            continue;
+        }
+        const Uint32 type = kind == 'd' ? SDL_EVENT_FINGER_DOWN : kind == 'm' ? SDL_EVENT_FINGER_MOTION
+                          : kind == 'u' ? SDL_EVENT_FINGER_UP : kind == 'c' ? SDL_EVENT_FINGER_CANCELED : 0;
+        if (type) out.push_back({loop, type, num(2), num(3), std::atoi(f[4].c_str())});
+    }
+    return out;
+}
 
 }  // namespace
 
@@ -212,20 +256,31 @@ void App::draw_game() {
 
     int ow = 0, oh = 0;
     SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
-    float ar = cfg.aspect == ASPECT_4_3 ? 4.0f / 3.0f : cfg.aspect == ASPECT_PIXEL ? float(w) / float(h) : float(ow) / float(oh);
-    float dw = float(ow), dh = float(oh);
+    // The area for the picture: the whole output, or the middle band between the
+    // touch controls (window coordinates scaled to output pixels).
+    float ax = 0, ay = 0, aw = float(ow), ah = float(oh);
+    if (touch_visible() && touch.split()) {
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(win, &ww, &wh);
+        const float kx = float(ow) / float(std::max(ww, 1)), ky = float(oh) / float(std::max(wh, 1));
+        const SDL_FRect a = touch.picture_area();
+        ax = a.x * kx; ay = a.y * ky;
+        aw = std::max(a.w * kx, 1.0f); ah = std::max(a.h * ky, 1.0f);
+    }
+    float ar = cfg.aspect == ASPECT_4_3 ? 4.0f / 3.0f : cfg.aspect == ASPECT_PIXEL ? float(w) / float(h) : aw / ah;
+    float dw = aw, dh = ah;
     if (cfg.aspect != ASPECT_STRETCH) {
-        dh = float(oh);
+        dh = ah;
         dw = dh * ar;
-        if (dw > ow) { dw = float(ow); dh = dw / ar; }
+        if (dw > aw) { dw = aw; dh = dw / ar; }
         if (cfg.integer_scale) {
             const int k = std::max(1, int(dh / h));
             dh = float(k * h);
             dw = dh * ar;
-            if (dw > ow) { dw = float(ow); }
+            if (dw > aw) { dw = aw; }
         }
     }
-    const SDL_FRect dst{std::floor((ow - dw) / 2), std::floor((oh - dh) / 2), std::floor(dw), std::floor(dh)};
+    const SDL_FRect dst{std::floor(ax + (aw - dw) / 2), std::floor(ay + (ah - dh) / 2), std::floor(dw), std::floor(dh)};
     const SDL_FRect src{0, 0, float(w), float(h)};
 
     int filter = cfg.filter;
@@ -337,6 +392,24 @@ void App::draw_game() {
     }
 }
 
+// Places the on-screen controls for this frame and, with them, the picture.
+void App::layout_touch() {
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(win, &ww, &wh);
+    SDL_Rect sr{0, 0, ww, wh};
+    if (!SDL_GetWindowSafeArea(win, &sr) || sr.w <= 0 || sr.h <= 0) sr = {0, 0, ww, wh};
+    safe = {float(sr.x), float(sr.y), float(sr.w), float(sr.h)};
+    if (const char* sim = std::getenv("TM_SAFE_INSETS")) {  // desktop test: "left,top,right,bottom" in pixels
+        int l = 0, t = 0, r = 0, b = 0;
+        if (std::sscanf(sim, "%d,%d,%d,%d", &l, &t, &r, &b) == 4) safe = {float(l), float(t), float(ww - l - r), float(wh - t - b)};
+    }
+    const int fw = s.vdp2.frame_w, fh = s.vdp2.frame_h;
+    float aspect = 0.0f;  // stretch: fill the area
+    if (cfg.aspect == ASPECT_4_3) aspect = 4.0f / 3.0f;
+    else if (cfg.aspect == ASPECT_PIXEL) aspect = (booted && fw > 0 && fh > 0) ? float(fw) / float(fh) : 320.0f / 224.0f;
+    touch.layout({0, 0, float(ww), float(wh)}, safe, aspect, cfg);
+}
+
 // ---------------------------------------------------------------- input
 
 namespace {
@@ -398,6 +471,7 @@ void set_menu(App& app, bool open) {
     if (open == app.menu_open) return;
     app.menu_open = open;
     app.touch.clear();
+    app.touch_menu.cancel();
     if (open) app.page = PAGE_HOME;
     if (app.audio) {
         if (open) SDL_PauseAudioStreamDevice(app.audio);
@@ -413,6 +487,8 @@ bool SDLCALL lifecycle_watch(void* ud, SDL_Event* e) {
     auto* app = static_cast<App*>(ud);
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_TERMINATING) {
         app->fast = false;
+        app->touch.clear();       // fingers on the screen are gone when we come back
+        app->touch_menu.cancel();
         if (app->booted) {
             set_menu(*app, true);
             if (app->cfg.auto_state && app->session_frames > 120 && app->s.msh2.enabled) app->save_state_slot(0, true);
@@ -436,14 +512,25 @@ int run_sdl(Saturn& s, Options& opt) {
     // Settings, saves and maps live in the app's folder of the shared storage
     // (Android/data/io.github.ald3b4r4n.thunderman/files).
     opt.base_dir = android::files_dir();
+    const bool touch_ui = true;
+#else
+    const bool touch_sim = std::getenv("TM_TOUCH_SIM") != nullptr;
+    const bool touch_ui = touch_sim;
+    if (touch_sim) SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");  // the mouse plays a finger
 #endif
+    // Fingers reach the menu through TouchMenu (tap, swipe to scroll, drag), not
+    // as SDL's single-finger mouse emulation.
+    if (touch_ui) SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
     App app(s, opt);
+    app.touch_ui = touch_ui;
 #if defined(__ANDROID__)
     SDL_AddEventWatch(lifecycle_watch, &app);
+#else
+    app.touch_sim = touch_sim;
 #endif
     app.base_dir = opt.base_dir;
     app.cfg_path = path_to_u8(u8_to_path(app.base_dir) / "thunderman.ini");
@@ -470,6 +557,10 @@ int run_sdl(Saturn& s, Options& opt) {
 #else
     SDL_SetWindowMinimumSize(app.win, 640, 448);
     if (app.cfg.fullscreen) SDL_SetWindowFullscreen(app.win, true);
+    if (const char* ws = std::getenv("TM_UI_WINDOW")) {  // dev hook: "WxH", e.g. a phone screen
+        int w = 0, h = 0;
+        if (std::sscanf(ws, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) SDL_SetWindowSize(app.win, w, h);
+    }
 #endif
 
     app.ui_init();
@@ -490,6 +581,10 @@ int run_sdl(Saturn& s, Options& opt) {
     app.page = std::clamp(env_int("TM_UI_PAGE", 0), 0, PAGE_COUNT - 1);
     int loop_no = 0;
     const bool perf = std::getenv("TM_UI_PERF") != nullptr;
+    const std::vector<ScriptedFinger> scripted = parse_ui_events(std::getenv("TM_UI_EVENTS"));
+    const bool touch_log = std::getenv("TM_TOUCH_LOG") != nullptr;
+    u16 logged_bits = 0;
+    if (const char* ed = std::getenv("TM_UI_EDIT_AT"); ed && std::atoi(ed) == 0) { app.touch_edit = true; app.touch.edit_begin(app.cfg); }
 
     Uint64 next = SDL_GetTicksNS();
     Uint64 fps_t0 = next;
@@ -497,18 +592,48 @@ int run_sdl(Saturn& s, Options& opt) {
     static s16 abuf[2048 * 2];
 
     while (app.running) {
+        for (const ScriptedFinger& sf : scripted) {
+            if (sf.loop != loop_no) continue;
+            SDL_Event fe{};
+            fe.type = sf.type;
+            fe.tfinger.type = SDL_EventType(sf.type);
+            fe.tfinger.timestamp = SDL_GetTicksNS();
+            fe.tfinger.touchID = 1;
+            fe.tfinger.fingerID = SDL_FingerID(sf.id);
+            fe.tfinger.x = sf.x;
+            fe.tfinger.y = sf.y;
+            fe.tfinger.pressure = sf.type == SDL_EVENT_FINGER_UP ? 0.0f : 1.0f;
+            SDL_PushEvent(&fe);
+        }
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (app.ui_capture_event(e)) continue;
-            ImGui_ImplSDL3_ProcessEvent(&e);
+            // Touch simulation: the mouse arrives as a finger, so keep it away from ImGui as a mouse
+            const bool sim_mouse = app.touch_sim && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                                                     e.type == SDL_EVENT_MOUSE_MOTION);
+            if (!sim_mouse) ImGui_ImplSDL3_ProcessEvent(&e);
             switch (e.type) {
             case SDL_EVENT_QUIT: app.running = false; break;
             case SDL_EVENT_FINGER_DOWN:
             case SDL_EVENT_FINGER_MOTION:
             case SDL_EVENT_FINGER_UP:
-            case SDL_EVENT_FINGER_CANCELED:
-                app.touch.finger(e.tfinger, e.type, app.booted && !app.menu_open && app.cfg.touch_controls);
+            case SDL_EVENT_FINGER_CANCELED: {
+                if (!app.touch_ui) break;
+                int ww = 0, wh = 0;
+                SDL_GetWindowSize(app.win, &ww, &wh);
+                const float density = SDL_GetWindowDisplayScale(app.win);
+                if (app.touch_edit) {
+                    // Layout editor: fingers on a control move it, the rest drive the editor's buttons
+                    if (!app.touch.edit_finger(e.tfinger, e.type)) app.touch_menu.finger(e.tfinger, e.type, float(ww), float(wh), density);
+                } else if (app.booted && !app.menu_open) {
+                    // A touch brings the controls back after a controller was used
+                    if (e.type == SDL_EVENT_FINGER_DOWN && app.cfg.touch_controls) app.touch.used = true;
+                    app.touch.finger(e.tfinger, e.type, app.touch_visible());
+                } else {
+                    app.touch_menu.finger(e.tfinger, e.type, float(ww), float(wh), density);
+                }
                 break;
+            }
             case SDL_EVENT_RENDER_DEVICE_RESET:
                 app.req_renderer = true;  // the GPU device was lost: build the renderer again
                 break;
@@ -532,7 +657,8 @@ int run_sdl(Saturn& s, Options& opt) {
             case SDL_EVENT_KEY_DOWN:
                 if (e.key.repeat) break;
                 if (e.key.scancode == SDL_SCANCODE_AC_BACK) {  // Android Back button / gesture
-                    if (app.browser_open) app.browser_open = false;
+                    if (app.touch_edit) { app.touch_edit = false; app.touch.edit_end(); app.cfg.load(app.cfg_path); }
+                    else if (app.browser_open) app.browser_open = false;
                     else if (app.booted) set_menu(app, !app.menu_open);
                     else if (app.page != PAGE_HOME) app.page = PAGE_HOME;
                 } else if (e.key.scancode == SDL_SCANCODE_F11 ||
@@ -563,14 +689,28 @@ int run_sdl(Saturn& s, Options& opt) {
                 if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = false;
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST:
+            case SDL_EVENT_WINDOW_MINIMIZED:
+            case SDL_EVENT_DID_ENTER_FOREGROUND:
                 app.fast = false;
+                app.touch.clear();  // no finger survives a trip to the background
+                app.touch_menu.cancel();
                 break;
             }
         }
 
-        // Touch controls: Menu and fast forward buttons
+        // Touch controls: Menu, display mode and fast forward buttons, vibration
         if (app.touch.take_menu()) set_menu(app, true);
         if (app.touch.take_fast()) app.fast = !app.fast;
+        if (app.touch.take_display()) {
+            app.cfg.touch_mode = (app.cfg.touch_mode + 1) % TOUCH_MODE_COUNT;
+            app.cfg.save(app.cfg_path);
+            app.show_toast(app.cfg.touch_mode == TOUCH_SPLIT ? "Picture between the controls" : "Full-screen picture, controls on top", 2.0);
+        }
+        if (app.touch.take_haptic() && app.cfg.touch_haptics) {
+#if defined(__ANDROID__)
+            android::haptic_tick();
+#endif
+        }
 
         // Requests from the UI
         {
@@ -636,6 +776,10 @@ int run_sdl(Saturn& s, Options& opt) {
                 if ((pad_bits & (PAD_LEFT | PAD_RIGHT)) == (PAD_LEFT | PAD_RIGHT)) pad_bits &= ~(PAD_LEFT | PAD_RIGHT);
                 if ((pad_bits & (PAD_UP | PAD_DOWN)) == (PAD_UP | PAD_DOWN)) pad_bits &= ~(PAD_UP | PAD_DOWN);
             }
+            if (touch_log && pad_bits != logged_bits) {
+                std::fprintf(stderr, "pad: loop %d bits %04x\n", loop_no, pad_bits);
+                logged_bits = pad_bits;
+            }
             s.smpc.pad[0] = pad_bits;
             s.run_frame();
             app.session_frames++;
@@ -668,10 +812,12 @@ int run_sdl(Saturn& s, Options& opt) {
         // Video: game frame (frozen while the menu is open), then the UI on top
         SDL_SetRenderDrawColor(app.ren, 0, 0, 0, 255);
         SDL_RenderClear(app.ren);
+        if (app.touch_ui) app.layout_touch();
         if (app.booted) app.draw_game();
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        if (app.touch_ui) app.touch_menu.frame(ImGui::GetIO().DeltaTime);
         app.ui_frame();
         ImGui::Render();
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), app.ren);
@@ -686,6 +832,7 @@ int run_sdl(Saturn& s, Options& opt) {
         }
         if (loop_no == menu_at) { set_menu(app, true); app.page = std::clamp(env_int("TM_UI_PAGE", 0), 0, PAGE_COUNT - 1); }
         if (loop_no == env_int("TM_UI_RESET_AT", -1)) app.req_boot = true;
+        if (loop_no == env_int("TM_UI_EDIT_AT", -1)) { app.touch_edit = true; app.touch.edit_begin(app.cfg); }
         if (loop_no == exit_at) app.running = false;
         const Uint64 draw_t1 = SDL_GetTicksNS();
         SDL_RenderPresent(app.ren);

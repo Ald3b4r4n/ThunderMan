@@ -54,6 +54,15 @@ bool has_file_access() {
     });
 }
 
+void haptic_tick() {
+    with_activity([](JNIEnv* env, jclass cls) -> bool {
+        static jmethodID m = nullptr;
+        if (!m) m = env->GetStaticMethodID(cls, "hapticTick", "()V");
+        if (m) env->CallStaticVoidMethod(cls, m);
+        return true;
+    });
+}
+
 void request_file_access() {
     with_activity([](JNIEnv* env, jclass cls) -> bool {
         jmethodID m = env->GetStaticMethodID(cls, "requestFileAccess", "()V");

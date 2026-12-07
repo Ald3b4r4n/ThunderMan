@@ -3,9 +3,11 @@
 // The same menu is the pre-game launcher and, once the game runs, the pause menu
 // (Esc / controller View button). Pages: Home, Save states, Map, Cheats, Saves,
 // Controls, Settings.
+#define IMGUI_DEFINE_MATH_OPERATORS
 #include "frontend/app.h"
 #include "core/path_util.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #if defined(__ANDROID__)
 #include "frontend/android.h"
 #endif
@@ -14,6 +16,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 
@@ -22,23 +25,27 @@ namespace thunder {
 namespace {
 
 // ---------------------------------------------------------------- palette
-// Storm-at-night palette: deep navy panels, electric-yellow accent, cyan glow.
+// Night glass: near-black navy behind, translucent violet panels with lit
+// violet-to-blue rims, white type, and a violet-to-blue gradient for what matters.
 constexpr ImU32 rgba(int r, int g, int b, int a = 255) { return IM_COL32(r, g, b, a); }
-const ImVec4 kText{0.91f, 0.93f, 0.97f, 1.0f};
-const ImVec4 kMuted{0.55f, 0.59f, 0.72f, 1.0f};
-const ImVec4 kAccent{1.00f, 0.82f, 0.25f, 1.0f};
-const ImVec4 kCyan{0.35f, 0.78f, 0.98f, 1.0f};
-const ImVec4 kDanger{0.98f, 0.42f, 0.42f, 1.0f};
-const ImVec4 kGood{0.45f, 0.86f, 0.55f, 1.0f};
-const ImU32 kSidebar = rgba(13, 16, 30);
-const ImU32 kContent = rgba(18, 22, 40);
-const ImU32 kPanel = rgba(28, 34, 62);
-const ImU32 kPanelHi = rgba(38, 46, 82);
-const ImU32 kLine = rgba(46, 55, 94);
-const ImU32 kAccentU = rgba(255, 210, 63);
-const ImU32 kAccentDark = rgba(26, 22, 8);
+const ImVec4 kText{0.95f, 0.95f, 1.00f, 1.0f};
+const ImVec4 kMuted{0.60f, 0.62f, 0.80f, 1.0f};
+const ImVec4 kAccent{0.74f, 0.65f, 1.00f, 1.0f};
+const ImVec4 kCyan{0.47f, 0.76f, 1.00f, 1.0f};
+const ImVec4 kDanger{1.00f, 0.46f, 0.52f, 1.0f};
+const ImVec4 kGood{0.46f, 0.90f, 0.64f, 1.0f};
+const ImU32 kSidebar = rgba(13, 12, 30, 240);
+const ImU32 kContent = rgba(9, 9, 22);
+const ImU32 kPanel = rgba(30, 27, 64, 215);
+const ImU32 kPanelHi = rgba(46, 40, 98, 235);
+const ImU32 kLine = rgba(70, 62, 130, 150);
+const ImU32 kRim = rgba(126, 108, 255, 95);    // lit glass edge
+const ImU32 kAccentU = rgba(176, 150, 255);     // violet
+const ImU32 kViolet = rgba(138, 90, 255);       // gradient start
+const ImU32 kBlue = rgba(62, 126, 255);         // gradient end
+const ImU32 kSelCard = rgba(48, 36, 104, 235);  // a card that is on, or current
 
-const char* const kPageNames[PAGE_COUNT] = {"Home", "Save states", "Map", "Cheats", "Saves", "Controls", "Settings"};
+const char* const kPageNames[PAGE_COUNT] = {"Home", "Save states", "Map", "Cheats", "Saves", "Controls", "Settings", "About"};
 const char* const kFilterShort[FILTER_COUNT] = {"Pixel", "Smooth", "Sharp", "Scale2x", "Scale3x", "Scale4x", "xBR", "FSR", "CRT"};
 const char* const kFilterNames[FILTER_COUNT] = {"Pixel (nearest)", "Smooth (bilinear)", "Sharp bilinear", "Scale2x", "Scale3x",
                                                 "Scale4x", "xBR (GPU shader)", "AMD FSR 1 (GPU shader)", "CRT (GPU shader)"};
@@ -58,55 +65,77 @@ void choose_filter(App& app, int f) {
 }
 
 ImVec4 col4(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
+ImU32 ui_col(ImU32 c) { return ImGui::GetColorU32(c); }  // with the style alpha (disabled items fade)
+
+// Rounded rectangle filled with a gradient from c0 (at a) to c1, along `dir`
+// ((1,0) across, (0,1) down, (1,1) diagonal). `alpha` scales the whole fill.
+void fill_gradient(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c0, ImU32 c1, float round, ImVec2 dir = ImVec2(1, 0),
+                   float alpha = 1.0f) {
+    const int v0 = dl->VtxBuffer.Size;
+    dl->AddRectFilled(a, b, ui_col(IM_COL32(255, 255, 255, int(255 * std::clamp(alpha, 0.0f, 1.0f)))), round);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, a,
+                                                  ImVec2(a.x + (b.x - a.x) * dir.x, a.y + (b.y - a.y) * dir.y), c0, c1);
+}
+
+// Soft halo around a rounded rectangle.
+void glow(ImDrawList* dl, ImVec2 a, ImVec2 b, float round, float spread, int r, int g, int bl, int alpha) {
+    for (int i = 6; i >= 1; i--) {
+        const float e = spread * i / 6.0f;
+        dl->AddRectFilled(ImVec2(a.x - e, a.y - e), ImVec2(b.x + e, b.y + e), ui_col(rgba(r, g, bl, alpha / 6)), round + e);
+    }
+}
 
 void apply_theme(float scale) {
     ImGuiStyle& st = ImGui::GetStyle();
     st = ImGuiStyle();
     st.WindowRounding = 0;
-    st.ChildRounding = 8;
-    st.FrameRounding = 7;
-    st.PopupRounding = 8;
-    st.GrabRounding = 7;
-    st.TabRounding = 6;
-    st.ScrollbarRounding = 8;
+    st.ChildRounding = 14;
+    st.FrameRounding = 10;
+    st.PopupRounding = 14;
+    st.GrabRounding = 10;
+    st.TabRounding = 8;
+    st.ScrollbarRounding = 10;
     st.WindowBorderSize = 0;
-    st.ChildBorderSize = 0;
+    st.ChildBorderSize = 1;
     st.PopupBorderSize = 1;
-    st.FrameBorderSize = 0;
+    st.FrameBorderSize = 1;
     st.WindowPadding = ImVec2(0, 0);
-    st.FramePadding = ImVec2(12, 8);
+    st.FramePadding = ImVec2(14, 9);
     st.ItemSpacing = ImVec2(10, 10);
     st.ItemInnerSpacing = ImVec2(8, 6);
-    st.ScrollbarSize = 12;
-    st.GrabMinSize = 14;
+    st.ScrollbarSize = 10;
+    st.GrabMinSize = 18;
     ImVec4* c = st.Colors;
     c[ImGuiCol_Text] = kText;
     c[ImGuiCol_TextDisabled] = kMuted;
     c[ImGuiCol_WindowBg] = col4(kContent);
     c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_PopupBg] = col4(rgba(22, 27, 50, 250));
-    c[ImGuiCol_Border] = col4(kLine);
-    c[ImGuiCol_FrameBg] = col4(kPanel);
-    c[ImGuiCol_FrameBgHovered] = col4(kPanelHi);
-    c[ImGuiCol_FrameBgActive] = col4(rgba(48, 58, 100));
-    c[ImGuiCol_Button] = col4(kPanel);
-    c[ImGuiCol_ButtonHovered] = col4(kPanelHi);
-    c[ImGuiCol_ButtonActive] = col4(rgba(52, 62, 108));
-    c[ImGuiCol_Header] = col4(kPanel);
-    c[ImGuiCol_HeaderHovered] = col4(kPanelHi);
-    c[ImGuiCol_HeaderActive] = col4(rgba(52, 62, 108));
+    c[ImGuiCol_PopupBg] = col4(rgba(20, 18, 46, 250));
+    c[ImGuiCol_Border] = col4(kRim);
+    c[ImGuiCol_FrameBg] = col4(rgba(24, 22, 54, 230));
+    c[ImGuiCol_FrameBgHovered] = col4(rgba(38, 34, 82, 240));
+    c[ImGuiCol_FrameBgActive] = col4(rgba(52, 44, 112, 250));
+    c[ImGuiCol_Button] = col4(rgba(36, 32, 78, 235));
+    c[ImGuiCol_ButtonHovered] = col4(rgba(54, 46, 116, 245));
+    c[ImGuiCol_ButtonActive] = col4(rgba(92, 70, 190, 255));
+    c[ImGuiCol_Header] = col4(rgba(36, 32, 78, 235));
+    c[ImGuiCol_HeaderHovered] = col4(rgba(54, 46, 116, 245));
+    c[ImGuiCol_HeaderActive] = col4(rgba(92, 70, 190, 255));
     c[ImGuiCol_CheckMark] = kAccent;
-    c[ImGuiCol_SliderGrab] = kAccent;
-    c[ImGuiCol_SliderGrabActive] = ImVec4(1.0f, 0.9f, 0.5f, 1.0f);
+    c[ImGuiCol_SliderGrab] = col4(rgba(150, 122, 255));
+    c[ImGuiCol_SliderGrabActive] = kCyan;
     c[ImGuiCol_Separator] = col4(kLine);
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarGrab] = col4(kPanelHi);
-    c[ImGuiCol_TableHeaderBg] = col4(kPanel);
+    c[ImGuiCol_ScrollbarGrab] = col4(rgba(80, 70, 150, 200));
+    c[ImGuiCol_ScrollbarGrabHovered] = col4(rgba(110, 96, 200, 220));
+    c[ImGuiCol_ScrollbarGrabActive] = col4(rgba(140, 120, 240, 240));
+    c[ImGuiCol_TableHeaderBg] = col4(rgba(30, 27, 64, 215));
     c[ImGuiCol_TableBorderLight] = col4(kLine);
     c[ImGuiCol_TableBorderStrong] = col4(kLine);
-    c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 1, 1, 0.025f);
-    c[ImGuiCol_NavCursor] = kAccent;
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.03f, 0.08f, 0.6f);
+    c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 1, 1, 0.03f);
+    c[ImGuiCol_NavCursor] = kCyan;
+    c[ImGuiCol_TextSelectedBg] = ImVec4(0.55f, 0.45f, 1.0f, 0.35f);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.02f, 0.07f, 0.65f);
     st.ScaleAllSizes(scale);
     st.FontSizeBase = 17.0f;
     st.FontScaleMain = scale;
@@ -115,47 +144,64 @@ void apply_theme(float scale) {
 // ---------------------------------------------------------------- widgets
 
 void section_title(App& app, const char* text, const char* sub = nullptr) {
-    ImGui::Dummy(ImVec2(0, 6 * app.ui_scale));
-    ImGui::PushFont(app.font_bold, 15.0f);
+    const float s = app.ui_scale;
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    ImGui::PushFont(app.font_bold, 14.0f);
     ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
     ImGui::TextUnformatted(text);
     ImGui::PopStyleColor();
     ImGui::PopFont();
     if (sub) {
         ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(sub);
+        ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
     }
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddLine(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y), kLine, 1.0f);
-    ImGui::Dummy(ImVec2(0, 4 * app.ui_scale));
+    const float w = ImGui::GetContentRegionAvail().x, h = std::max(1.0f, 1.5f * s);
+    ImGui::GetWindowDrawList()->AddRectFilledMultiColor(p, ImVec2(p.x + w, p.y + h), rgba(150, 118, 255, 200), rgba(70, 130, 255, 0),
+                                                        rgba(70, 130, 255, 0), rgba(150, 118, 255, 200));
+    ImGui::Dummy(ImVec2(0, 4 * s));
 }
 
 // Equal-width segmented control. Returns true when the value changed.
 bool segmented(const char* id, const char* const* labels, int count, int* value, float width = 0) {
     ImGui::PushID(id);
     const float avail = width > 0 ? width : ImGui::GetContentRegionAvail().x;
-    const float sp = 4.0f * ImGui::GetStyle().FontScaleMain;
-    const float bw = (avail - sp * (count - 1)) / count;
+    const float sp = 6.0f * ImGui::GetStyle().FontScaleMain;
+    const float bw = (avail - sp * (count - 1)) / count, h = ImGui::GetFrameHeight();
+    const float round = ImGui::GetStyle().FrameRounding;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     bool changed = false;
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(sp, 0));
     for (int i = 0; i < count; i++) {
-        if (i) ImGui::SameLine();
+        if (i) ImGui::SameLine(0, sp);
+        ImGui::PushID(i);
+        const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + bw, p.y + h);
         const bool sel = *value == i;
-        ImGui::PushStyleColor(ImGuiCol_Button, sel ? kAccent : col4(kPanel));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? ImVec4(1.0f, 0.87f, 0.4f, 1.0f) : col4(kPanelHi));
-        ImGui::PushStyleColor(ImGuiCol_Text, sel ? col4(kAccentDark) : kText);
-        if (ImGui::Button(labels[i], ImVec2(bw, 0)) && !sel) { *value = i; changed = true; }
-        ImGui::PopStyleColor(3);
+        if (ImGui::InvisibleButton("seg", ImVec2(bw, h)) && !sel) { *value = i; changed = true; }
+        const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+        if (sel) {
+            fill_gradient(dl, p, q, kViolet, kBlue, round);
+            dl->AddRect(p, q, ui_col(rgba(206, 192, 255, 150)), round, 1.0f);
+        } else {
+            dl->AddRectFilled(p, q, ui_col(held ? rgba(62, 52, 134, 245) : hov ? kPanelHi : kPanel), round);
+            dl->AddRect(p, q, ui_col(kRim), round, 1.0f);
+        }
+        const ImVec2 ts = ImGui::CalcTextSize(labels[i]);
+        ImGui::PushClipRect(p, q, true);
+        dl->AddText(ImVec2(p.x + std::max((bw - ts.x) * 0.5f, 4.0f), p.y + (h - ts.y) * 0.5f),
+                    ui_col(sel ? rgba(255, 255, 255) : rgba(206, 208, 236)), labels[i]);
+        ImGui::PopClipRect();
+        ImGui::PopID();
     }
-    ImGui::PopStyleVar();
     ImGui::PopID();
     return changed;
 }
 
 // Pill-shaped on/off switch.
 bool toggle(const char* id, bool* v) {
-    const float h = ImGui::GetFrameHeight() * 0.8f, w = h * 1.9f;
+    const float h = ImGui::GetFrameHeight() * 0.78f, w = h * 1.9f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float yoff = (ImGui::GetFrameHeight() - h) * 0.5f;
     bool changed = false;
@@ -163,10 +209,17 @@ bool toggle(const char* id, bool* v) {
     const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 a(p.x, p.y + yoff), b(p.x + w, p.y + yoff + h);
-    dl->AddRectFilled(a, b, *v ? kAccentU : (hov ? kPanelHi : kPanel), h * 0.5f);
+    if (*v) {
+        glow(dl, a, b, h * 0.5f, h * 0.18f, 130, 100, 255, 90);
+        fill_gradient(dl, a, b, kViolet, kBlue, h * 0.5f);
+    } else {
+        dl->AddRectFilled(a, b, ui_col(hov ? kPanelHi : rgba(26, 24, 58, 235)), h * 0.5f);
+        dl->AddRect(a, b, ui_col(kRim), h * 0.5f, 1.0f);
+    }
     const float r = h * 0.5f - 3.0f;
     const float cx = *v ? b.x - h * 0.5f : a.x + h * 0.5f;
-    dl->AddCircleFilled(ImVec2(cx, a.y + h * 0.5f), r, *v ? kAccentDark : rgba(170, 178, 210));
+    dl->AddCircleFilled(ImVec2(cx, a.y + h * 0.5f + 1.5f), r, ui_col(rgba(0, 0, 0, 90)));
+    dl->AddCircleFilled(ImVec2(cx, a.y + h * 0.5f), r, ui_col(*v ? rgba(255, 255, 255) : rgba(160, 164, 200)));
     return changed;
 }
 
@@ -203,20 +256,126 @@ void muted(const char* fmt, ...) {
     va_end(ap);
 }
 
-// The ThunderMan mark: a lightning bolt on an amber tile.
-void draw_logo(ImDrawList* dl, ImVec2 p, float s) {
-    dl->AddRectFilledMultiColor(p, ImVec2(p.x + s, p.y + s), rgba(255, 214, 84), rgba(255, 176, 40), rgba(230, 120, 30), rgba(255, 196, 60));
-    dl->AddRect(p, ImVec2(p.x + s, p.y + s), rgba(255, 240, 190, 140), 0.0f, 1.5f);
-    const ImVec2 bolt[] = {
-        {0.60f, 0.08f}, {0.26f, 0.56f}, {0.47f, 0.56f}, {0.38f, 0.93f}, {0.76f, 0.40f}, {0.54f, 0.40f}};
-    ImVec2 pts[6];
-    for (int i = 0; i < 6; i++) pts[i] = ImVec2(p.x + bolt[i].x * s, p.y + bolt[i].y * s);
-    dl->AddConcavePolyFilled(pts, 6, rgba(22, 20, 40));
+// Small rounded status label with a coloured dot.
+void chip(App& app, const char* text, ImU32 dot) {
+    const float s = app.ui_scale;
+    ImGui::PushFont(app.font_body, 14.0f);
+    const ImVec2 ts = ImGui::CalcTextSize(text);
+    const float px = 11 * s, py = 5 * s, dr = 3.5f * s;
+    const ImVec2 size(ts.x + px * 2 + dr * 3, ts.y + py * 2);
+    const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + size.x, p.y + size.y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, q, rgba(26, 24, 60, 215), size.y * 0.5f);
+    dl->AddRect(p, q, kRim, size.y * 0.5f, 1.0f);
+    dl->AddCircleFilled(ImVec2(p.x + px + dr, p.y + size.y * 0.5f), dr * 1.9f, (dot & ~IM_COL32_A_MASK) | (40u << IM_COL32_A_SHIFT));
+    dl->AddCircleFilled(ImVec2(p.x + px + dr, p.y + size.y * 0.5f), dr, dot);
+    dl->AddText(ImVec2(p.x + px + dr * 3.2f, p.y + py), rgba(222, 224, 246), text);
+    ImGui::Dummy(size);
+    ImGui::PopFont();
 }
 
-// ---------------------------------------------------------------- storm art
-// Procedural backdrop for the launcher: night sky, drifting clouds, rolling
-// hills, rain and the occasional lightning strike.
+// Glass card: a translucent panel with a lit rim; its height follows the content.
+void card_begin(App& app, const char* id, bool on = false) {
+    const float s = app.ui_scale;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(on ? kSelCard : kPanel));
+    ImGui::PushStyleColor(ImGuiCol_Border, col4(on ? rgba(170, 146, 255, 170) : kRim));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18 * s, 14 * s));
+    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders);
+}
+void card_end() {
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+}
+void card_label(App& app, const char* text) {
+    ImGui::PushFont(app.font_bold, 13.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+}
+
+// The ThunderMan mark: a white lightning bolt on a lit violet-to-blue tile.
+void draw_logo(ImDrawList* dl, ImVec2 p, float s) {
+    const ImVec2 q(p.x + s, p.y + s);
+    const float round = s * 0.26f;
+    glow(dl, p, q, round, s * 0.22f, 130, 96, 255, 110);
+    fill_gradient(dl, p, q, rgba(156, 96, 255), rgba(52, 120, 255), round, ImVec2(1, 1));
+    dl->AddRectFilled(ImVec2(p.x + s * 0.08f, p.y + s * 0.06f), ImVec2(q.x - s * 0.08f, p.y + s * 0.46f), rgba(255, 255, 255, 30), round * 0.8f);
+    dl->AddRect(p, q, rgba(220, 210, 255, 120), round, 1.2f);
+    const ImVec2 bolt[] = {{0.60f, 0.10f}, {0.27f, 0.56f}, {0.47f, 0.56f}, {0.39f, 0.91f}, {0.75f, 0.41f}, {0.54f, 0.41f}};
+    ImVec2 pts[6];
+    for (int i = 0; i < 6; i++) pts[i] = ImVec2(p.x + bolt[i].x * s, p.y + bolt[i].y * s);
+    dl->AddConcavePolyFilled(pts, 6, rgba(255, 255, 255, 245));
+}
+
+// Page icons for the sidebar, drawn with lines so they stay sharp at any size.
+void draw_page_icon(ImDrawList* dl, int page, ImVec2 c, float r, ImU32 col) {
+    const float t = std::max(1.4f, r * 0.16f);
+    auto P = [&](float x, float y) { return ImVec2(c.x + x * r, c.y + y * r); };
+    switch (page) {
+    case PAGE_HOME:
+        dl->PathLineTo(P(-1.0f, -0.02f)); dl->PathLineTo(P(0.0f, -0.95f)); dl->PathLineTo(P(1.0f, -0.02f));
+        dl->PathStroke(col, t);
+        dl->PathLineTo(P(-0.68f, -0.32f)); dl->PathLineTo(P(-0.68f, 0.88f)); dl->PathLineTo(P(0.68f, 0.88f)); dl->PathLineTo(P(0.68f, -0.32f));
+        dl->PathStroke(col, t);
+        dl->AddRectFilled(P(-0.2f, 0.28f), P(0.2f, 0.88f), col, r * 0.06f);
+        break;
+    case PAGE_STATES:  // a clock: a moment kept
+        dl->AddCircle(c, r * 0.92f, col, 32, t);
+        dl->AddLine(c, P(0.0f, -0.58f), col, t);
+        dl->AddLine(c, P(0.44f, 0.22f), col, t);
+        dl->AddCircleFilled(c, t * 0.9f, col);
+        break;
+    case PAGE_MAP: {
+        const ImVec2 pts[] = {P(-0.95f, -0.72f), P(-0.32f, -0.92f), P(0.32f, -0.72f), P(0.95f, -0.92f),
+                              P(0.95f, 0.72f),   P(0.32f, 0.92f),   P(-0.32f, 0.72f), P(-0.95f, 0.92f)};
+        dl->AddPolyline(pts, 8, col, t, ImDrawFlags_Closed);
+        dl->AddLine(P(-0.32f, -0.92f), P(-0.32f, 0.72f), col, t * 0.8f);
+        dl->AddLine(P(0.32f, -0.72f), P(0.32f, 0.92f), col, t * 0.8f);
+        break;
+    }
+    case PAGE_CHEATS: {
+        const ImVec2 star[] = {P(0.0f, -1.0f), P(0.22f, -0.22f), P(1.0f, 0.0f), P(0.22f, 0.22f),
+                               P(0.0f, 1.0f),  P(-0.22f, 0.22f), P(-1.0f, 0.0f), P(-0.22f, -0.22f)};
+        dl->AddConcavePolyFilled(star, 8, col);
+        dl->AddCircleFilled(P(0.72f, -0.72f), r * 0.14f, col);
+        break;
+    }
+    case PAGE_SAVES: {  // a memory card
+        const ImVec2 pts[] = {P(-0.66f, -0.95f), P(0.34f, -0.95f), P(0.70f, -0.58f), P(0.70f, 0.95f), P(-0.66f, 0.95f)};
+        dl->AddPolyline(pts, 5, col, t, ImDrawFlags_Closed);
+        for (int i = 0; i < 3; i++) dl->AddLine(P(-0.36f + i * 0.3f, -0.72f), P(-0.36f + i * 0.3f, -0.36f), col, t);
+        dl->AddRect(P(-0.38f, 0.12f), P(0.42f, 0.66f), col, r * 0.1f, t * 0.8f);
+        break;
+    }
+    case PAGE_CONTROLS:  // a controller
+        dl->AddRect(P(-1.0f, -0.52f), P(1.0f, 0.62f), col, r * 0.5f, t);
+        dl->AddLine(P(-0.72f, 0.05f), P(-0.28f, 0.05f), col, t);
+        dl->AddLine(P(-0.5f, -0.17f), P(-0.5f, 0.27f), col, t);
+        dl->AddCircleFilled(P(0.42f, -0.04f), r * 0.12f, col);
+        dl->AddCircleFilled(P(0.66f, 0.2f), r * 0.12f, col);
+        break;
+    case PAGE_SETTINGS:  // a gear
+        for (int i = 0; i < 8; i++) {
+            const float a = i * 3.14159265f / 4.0f;
+            dl->AddLine(P(std::cos(a) * 0.55f, std::sin(a) * 0.55f), P(std::cos(a) * 0.98f, std::sin(a) * 0.98f), col, t * 2.0f);
+        }
+        dl->AddCircle(c, r * 0.6f, col, 32, t * 1.6f);
+        dl->AddCircle(c, r * 0.22f, col, 16, t);
+        break;
+    case PAGE_ABOUT:  // "i" in a circle
+        dl->AddCircle(c, r * 0.95f, col, 32, t);
+        dl->AddCircleFilled(P(0.0f, -0.45f), t * 0.95f, col);
+        dl->AddLine(P(0.0f, -0.12f), P(0.0f, 0.55f), col, t * 1.2f);
+        break;
+    default: break;
+    }
+}
+
+// ---------------------------------------------------------------- backdrop
+// Procedural launcher background: a night sky with two slow violet and blue
+// glows, twinkling stars and a lit perspective grid running to the horizon.
 
 u32 hash32(u32 x) {
     x ^= x >> 16; x *= 0x7FEB352Du;
@@ -226,93 +385,40 @@ u32 hash32(u32 x) {
 }
 float frand(u32 seed) { return float(hash32(seed) & 0xFFFFFF) / float(0x1000000); }
 
-void draw_storm(ImDrawList* dl, ImVec2 a, ImVec2 b, double t) {
-    const float w = b.x - a.x, h = b.y - a.y;
-    dl->AddRectFilledMultiColor(a, b, rgba(12, 16, 40), rgba(16, 18, 46), rgba(44, 28, 70), rgba(30, 26, 64));
+void draw_backdrop(ImDrawList* dl, ImVec2 a, ImVec2 b, double t) {
+    const float w = b.x - a.x, h = b.y - a.y, ft = float(t);
+    dl->AddRectFilledMultiColor(a, b, rgba(8, 8, 22), rgba(10, 10, 30), rgba(26, 14, 56), rgba(12, 12, 38));
+    auto halo = [&](float cx, float cy, float r, int cr, int cg, int cb, int alpha) {
+        for (int i = 14; i >= 1; i--) dl->AddCircleFilled(ImVec2(cx, cy), r * i / 14.0f, rgba(cr, cg, cb, alpha), 64);
+    };
+    halo(a.x + w * (0.74f + 0.05f * std::sin(ft * 0.13f)), a.y + h * (0.30f + 0.05f * std::cos(ft * 0.10f)), h * 0.62f, 120, 70, 255, 7);
+    halo(a.x + w * (0.28f + 0.06f * std::cos(ft * 0.09f)), a.y + h * (0.80f + 0.04f * std::sin(ft * 0.12f)), h * 0.55f, 40, 110, 255, 6);
 
-    // Stars
-    for (u32 i = 0; i < 90; i++) {
-        const float x = a.x + frand(i * 3 + 1) * w, y = a.y + frand(i * 3 + 2) * h * 0.55f;
-        const float tw = 0.5f + 0.5f * std::sin(float(t) * (0.8f + frand(i * 7) * 2.0f) + i);
-        dl->AddCircleFilled(ImVec2(x, y), 0.7f + frand(i * 11) * 1.3f, rgba(220, 230, 255, int(60 + 140 * tw)));
+    for (u32 i = 0; i < 80; i++) {
+        const float x = a.x + frand(i * 3 + 1) * w, y = a.y + frand(i * 3 + 2) * h * 0.62f;
+        const float tw = 0.5f + 0.5f * std::sin(ft * (0.6f + frand(i * 7) * 1.8f) + float(i));
+        dl->AddCircleFilled(ImVec2(x, y), 0.6f + frand(i * 11) * 1.2f, rgba(220, 225, 255, int(40 + 150 * tw)));
     }
 
-    // Lightning: one strike every few seconds, from the cloud bank to the hills
-    const double period = 5.5;
-    const u32 strike = u32(t / period);
-    const double into = t - strike * period;
-    float flash = 0.0f;
-    if (into < 0.45) {
-        const float k = float(into / 0.45);
-        flash = (1.0f - k) * (into < 0.08 || (into > 0.14 && into < 0.2) ? 1.0f : 0.55f);
-        ImVec2 pts[24];
-        int n = 0;
-        float x = a.x + w * (0.15f + 0.7f * frand(strike * 13 + 5)), y = a.y + h * 0.12f;
-        const float ground = a.y + h * (0.62f + 0.08f * frand(strike * 17));
-        pts[n++] = ImVec2(x, y);
-        while (y < ground && n < 24) {
-            y += h * (0.03f + 0.04f * frand(strike * 31 + n));
-            x += w * (frand(strike * 37 + n) - 0.5f) * 0.06f;
-            pts[n++] = ImVec2(x, std::min(y, ground));
-        }
-        const int alpha = int(255 * flash);
-        dl->AddPolyline(pts, n, rgba(90, 200, 255, alpha / 5), 14.0f);
-        dl->AddPolyline(pts, n, rgba(140, 220, 255, alpha / 2), 5.0f);
-        dl->AddPolyline(pts, n, rgba(255, 250, 220, alpha), 2.0f);
-        // a side branch
-        if (n > 6) {
-            ImVec2 br[8];
-            int m = 0;
-            ImVec2 q = pts[n / 3];
-            br[m++] = q;
-            for (int i = 0; i < 6; i++) {
-                q.x += w * 0.02f * (frand(strike * 41 + i) > 0.3f ? 1.0f : -0.5f);
-                q.y += h * 0.03f;
-                br[m++] = q;
-            }
-            dl->AddPolyline(br, m, rgba(140, 220, 255, alpha / 3), 3.0f);
-            dl->AddPolyline(br, m, rgba(255, 250, 220, alpha * 2 / 3), 1.2f);
-        }
+    // Grid floor
+    const float hz = a.y + h * 0.68f;
+    dl->PushClipRect(ImVec2(a.x, hz), b, true);
+    dl->AddRectFilledMultiColor(ImVec2(a.x, hz), b, rgba(50, 24, 110, 0), rgba(50, 24, 110, 0), rgba(64, 32, 140, 110),
+                                rgba(64, 32, 140, 110));
+    const float vx = a.x + w * 0.5f;
+    for (int i = -16; i <= 16; i++)
+        dl->AddLine(ImVec2(vx + i * w * 0.006f, hz), ImVec2(vx + i * w * 0.085f, b.y), rgba(146, 108, 255, 55), 1.0f);
+    const float scroll = std::fmod(ft * 0.22f, 1.0f);
+    for (int k = 0; k < 14; k++) {
+        const float z = float(k) + 1.0f - scroll;
+        if (z < 0.08f) continue;
+        const float y = hz + (b.y - hz) / z;
+        dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), rgba(150, 112, 255, std::clamp(int(140.0f / z), 8, 100)), 1.0f);
     }
-
-    // Clouds: overlapping discs drifting slowly
-    for (int layer = 0; layer < 2; layer++) {
-        const ImU32 c = layer == 0 ? rgba(32, 36, 72, 235) : rgba(24, 27, 56, 245);
-        const float speed = layer == 0 ? 6.0f : 11.0f;
-        for (u32 i = 0; i < 14; i++) {
-            const float base = frand(i * 5 + layer * 100) * (w + 200) - 100;
-            const float x = a.x + std::fmod(base + float(t) * speed, w + 200) - 100;
-            const float y = a.y + h * (0.06f + 0.10f * layer + 0.06f * frand(i * 9 + layer));
-            const float r = h * (0.07f + 0.06f * frand(i * 19 + layer));
-            dl->AddCircleFilled(ImVec2(x, y), r, c, 32);
-            dl->AddCircleFilled(ImVec2(x + r * 0.9f, y + r * 0.2f), r * 0.75f, c, 32);
-            dl->AddCircleFilled(ImVec2(x - r * 0.8f, y + r * 0.25f), r * 0.65f, c, 32);
-        }
-    }
-
-    // Hills, back to front
-    const ImU32 hill[3] = {rgba(30, 30, 66), rgba(22, 24, 52), rgba(14, 16, 34)};
-    for (int l = 0; l < 3; l++) {
-        const float base = a.y + h * (0.66f + 0.1f * l);
-        const float step = 4.0f;
-        for (float x = 0; x < w; x += step) {
-            const float u = x / w;
-            const float y = base - h * (0.05f + 0.02f * l) *
-                (std::sin(u * (5.0f + 2.0f * l) + l * 1.7f) * 0.6f + std::sin(u * (13.0f + l * 3) + l) * 0.25f + 0.6f);
-            dl->AddRectFilled(ImVec2(a.x + x, y), ImVec2(a.x + x + step + 1, b.y), hill[l]);
-        }
-    }
-
-    // Rain
-    for (u32 i = 0; i < 120; i++) {
-        const float sp = 0.9f + frand(i * 23) * 0.6f;
-        const float x0 = frand(i * 29) * (w + h * 0.3f);
-        const float y = std::fmod(frand(i * 31) * h + float(t) * h * sp, h);
-        const float x = std::fmod(x0 - y * 0.25f + w, w + h * 0.3f);
-        dl->AddLine(ImVec2(a.x + x, a.y + y), ImVec2(a.x + x - 4, a.y + y + 14), rgba(150, 170, 230, 40), 1.0f);
-    }
-
-    if (flash > 0) dl->AddRectFilled(a, b, rgba(180, 210, 255, int(40 * flash)));
+    dl->PopClipRect();
+    dl->AddRectFilledMultiColor(ImVec2(a.x, hz - h * 0.04f), ImVec2(b.x, hz), rgba(130, 90, 255, 0), rgba(130, 90, 255, 0),
+                                rgba(150, 110, 255, 60), rgba(150, 110, 255, 60));
+    dl->AddLine(ImVec2(a.x, hz), ImVec2(b.x, hz), rgba(180, 150, 255, 120), 1.5f);
 }
 
 // ---------------------------------------------------------------- helpers
@@ -358,134 +464,224 @@ std::string now_stamp() {
 
 // ---------------------------------------------------------------- pages
 
-void big_button(App& app, const char* label, bool primary, ImVec2 size, bool* pressed) {
-    ImGui::PushStyleColor(ImGuiCol_Button, primary ? kAccent : col4(kPanel));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, primary ? ImVec4(1.0f, 0.88f, 0.42f, 1) : col4(kPanelHi));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, primary ? ImVec4(0.95f, 0.74f, 0.15f, 1) : col4(rgba(52, 62, 108)));
-    ImGui::PushStyleColor(ImGuiCol_Text, primary ? col4(kAccentDark) : kText);
-    ImGui::PushFont(app.font_title, primary ? 30.0f : 18.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f * app.ui_scale);
-    *pressed = ImGui::Button(label, size);
-    ImGui::PopStyleVar();
+// Large rounded button; the primary one is lit with the violet-to-blue gradient.
+bool big_button(App& app, const char* label, bool primary, ImVec2 size, bool play_icon = false) {
+    const float s = app.ui_scale;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(label, size);
+    const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused(), held = ImGui::IsItemActive();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float round = std::min(size.y * 0.5f, 22 * s), sink = held ? 2 * s : 0.0f;
+    const ImVec2 p(p0.x, p0.y + sink), q(p0.x + size.x, p0.y + size.y + sink);
+    if (primary) {
+        const float pulse = 0.5f + 0.5f * std::sin(float(ImGui::GetTime()) * 2.2f);
+        glow(dl, ImVec2(p.x, p.y + 4 * s), ImVec2(q.x, q.y + 4 * s), round, 16 * s, 120, 90, 255, int((hov ? 120 : 80) + 30 * pulse));
+        fill_gradient(dl, p, q, held ? rgba(112, 70, 230) : rgba(144, 94, 255), held ? rgba(46, 98, 230) : rgba(62, 128, 255), round);
+        dl->AddRectFilled(ImVec2(p.x + round * 0.5f, p.y + size.y * 0.07f), ImVec2(q.x - round * 0.5f, p.y + size.y * 0.46f),
+                          ui_col(rgba(255, 255, 255, hov ? 30 : 18)), round * 0.8f);
+        dl->AddRect(p, q, ui_col(rgba(214, 200, 255, 150)), round, 1.2f * s);
+    } else {
+        dl->AddRectFilled(p, q, ui_col(held ? rgba(62, 52, 132, 245) : hov ? kPanelHi : kPanel), round);
+        dl->AddRect(p, q, ui_col(hov ? rgba(150, 130, 255, 170) : kRim), round, 1.2f * s);
+    }
+    ImGui::PushFont(app.font_title, primary && size.y >= 60 * s ? 27.0f : 18.0f);
+    const ImVec2 ts = ImGui::CalcTextSize(label);
+    float tx = p.x + (size.x - ts.x) * 0.5f;
+    const float ty = p.y + (size.y - ts.y) * 0.5f;
+    if (play_icon) {
+        const float ic = ts.y * 0.5f, cy = p.y + size.y * 0.5f;
+        tx += ic * 0.75f;
+        const float ix = tx - ic * 1.6f;
+        dl->AddTriangleFilled(ImVec2(ix, cy - ic * 0.62f), ImVec2(ix + ic * 1.0f, cy), ImVec2(ix, cy + ic * 0.62f), ui_col(rgba(255, 255, 255)));
+    }
+    dl->AddText(ImVec2(tx + 1, ty + 2), ui_col(rgba(20, 10, 60, primary ? 90 : 0)), label);
+    dl->AddText(ImVec2(tx, ty), ui_col(rgba(255, 255, 255)), label);
     ImGui::PopFont();
-    ImGui::PopStyleColor(4);
+    return pressed;
 }
-
-#if defined(__ANDROID__)
-constexpr const char* kNoPadName = "touch";
-#else
-constexpr const char* kNoPadName = "keyboard";
-#endif
 
 void page_home(App& app) {
     Config& c = app.cfg;
-    ImGui::PushFont(app.font_title, 50.0f);
-    ImGui::TextUnformatted("Rayman");
-    ImGui::PopFont();
-
-    // Status line
+    const float s = app.ui_scale;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool have_disc = !c.disc.empty();
-    if (have_disc) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kGood);
-        ImGui::TextUnformatted(file_name(c.disc).c_str());
-        ImGui::PopStyleColor();
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
-        ImGui::TextUnformatted("No disc selected");
-        ImGui::PopStyleColor();
+
+    // Title, white fading to lavender
+    ImGui::PushFont(app.font_title, 58.0f);
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const ImVec2 ts = ImGui::CalcTextSize("Rayman");
+        const int v0 = dl->VtxBuffer.Size;
+        dl->AddText(p, IM_COL32_WHITE, "Rayman");
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, p, ImVec2(p.x, p.y + ts.y), rgba(255, 255, 255),
+                                                      rgba(180, 156, 255));
+        ImGui::Dummy(ts);
     }
-    int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump) + int(c.cheat_powers) + int(c.cheat_double_jump) +
-                 int(c.cheat_heli) + int(c.cheat_gold_fist);
+    ImGui::PopFont();
+    muted("Sega Saturn  ·  USA  ·  T-17701G");
+    ImGui::Dummy(ImVec2(0, 2 * s));
+
+    // Status chips
+    const int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump) + int(c.cheat_powers) + int(c.cheat_double_jump) +
+                       int(c.cheat_heli) + int(c.cheat_gold_fist);
     const char* pad = app.pad ? SDL_GetGamepadName(app.pad) : nullptr;
-    ImGui::SameLine();
-    muted("·  ThunderMan %s  ·  %s  ·  %s  ·  cheats: %d on", TM_VERSION, app.active_renderer.c_str(),
-          pad ? pad : kNoPadName, cheats);
+    char buf[96];
+    chip(app, app.active_renderer.empty() ? "renderer" : app.active_renderer.c_str(), rgba(90, 150, 255));
+    ImGui::SameLine(0, 8 * s);
+    chip(app, pad ? pad : app.touch_ui ? "Touch controls" : "Keyboard", pad ? rgba(90, 222, 150) : rgba(176, 150, 255));
+    ImGui::SameLine(0, 8 * s);
+    std::snprintf(buf, sizeof(buf), "%d cheat%s on", cheats, cheats == 1 ? "" : "s");
+    chip(app, buf, cheats ? rgba(255, 196, 80) : rgba(110, 112, 150));
+    ImGui::SameLine(0, 8 * s);
+    std::snprintf(buf, sizeof(buf), "ThunderMan %s", TM_VERSION);
+    chip(app, buf, rgba(150, 120, 255));
+    ImGui::Dummy(ImVec2(0, 6 * s));
+
+    // Disc
+    card_begin(app, "disc");
+    {
+        const float x0 = ImGui::GetCursorPosX(), full = ImGui::GetContentRegionAvail().x;
+        const float bw = std::min(210 * s, full * 0.4f);
+        card_label(app, "DISC IMAGE");
+        ImGui::PushFont(app.font_bold, 19.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, have_disc ? kText : kDanger);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(have_disc ? file_name(c.disc).c_str() : "No disc selected");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::SameLine(x0 + full - bw);
+        if (ImGui::Button(app.dialog_open ? "Choosing..." : "Choose disc...", ImVec2(bw, 0))) app.open_disc_dialog();
+        ImGui::PushTextWrapPos(x0 + full - bw - 16 * s);
+        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+        ImGui::TextUnformatted(have_disc ? c.disc.c_str()
+                                         : "Your own copy of Rayman (USA) for Sega Saturn, as a CUE/BIN image. It never leaves this device.");
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        if (!app.boot_error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
+            ImGui::TextWrapped("%s", app.boot_error.c_str());
+            ImGui::PopStyleColor();
+        }
+    }
+    card_end();
+    ImGui::Dummy(ImVec2(0, 2 * s));
+
+    // Last session
+    card_begin(app, "last");
+    card_label(app, "LAST SESSION");
     if (!c.last_played.empty()) {
-        ImGui::TextUnformatted("Last session");
+        ImGui::TextUnformatted(c.last_played.c_str());
         ImGui::SameLine();
-        muted("·  %s  ·  %s  ·  %lld frames  ·  average", c.last_played.c_str(), fmt_duration(c.last_seconds).c_str(),
-              c.last_frames);
-        ImGui::SameLine(0, 4);
+        muted("·  %s  ·  %lld frames  ·", fmt_duration(c.last_seconds).c_str(), c.last_frames);
+        ImGui::SameLine(0, 6 * s);
         ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
-        ImGui::Text("%.1f FPS", c.last_fps);
+        ImGui::Text("%.1f FPS average", c.last_fps);
         ImGui::PopStyleColor();
     } else {
         muted("First run: choose your disc image, then press Play.");
     }
-
-    section_title(app, "DISC IMAGE", "Your own copy of Rayman (USA) for Sega Saturn, as a CUE/BIN image. It never leaves this device.");
-    ImGui::PushStyleColor(ImGuiCol_Text, have_disc ? kText : kMuted);
-    ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x * 0.72f);
-    ImGui::TextUnformatted(have_disc ? c.disc.c_str() : "(none)");
-    ImGui::PopTextWrapPos();
-    ImGui::PopStyleColor();
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.76f);
-    if (ImGui::Button(app.dialog_open ? "Choosing..." : "Choose disc...", ImVec2(-FLT_MIN, 0))) app.open_disc_dialog();
-    if (!app.boot_error.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
-        ImGui::TextWrapped("%s", app.boot_error.c_str());
-        ImGui::PopStyleColor();
-    }
+    card_end();
 
     section_title(app, "PICTURE", "Applied immediately. More options in Settings.");
     int fsel = c.filter;
     if (segmented("filter", kFilterShort, FILTER_COUNT, &fsel)) choose_filter(app, fsel);
     if (filter_needs_gpu(c.filter) && !app.gpu.ok()) muted("Shaders unavailable: %s", app.gpu_why.c_str());
-#if !defined(__ANDROID__)
-    muted("%s  save state  ·  %s  load  ·  %s  map  ·  slot %d", key_label(c.keys[ACT_SAVE_STATE]).c_str(),
-          key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(), c.state_slot);
-#endif
+    if (!app.touch_ui)
+        muted("%s  save state  ·  %s  load  ·  %s  map  ·  slot %d", key_label(c.keys[ACT_SAVE_STATE]).c_str(),
+              key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(), c.state_slot);
 
     // Action buttons, bottom right
-    const float s = app.ui_scale;
-    const ImVec2 play_size(260 * s, 78 * s);
+    const ImVec2 play_size(270 * s, 74 * s);
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float bottom_y = ImGui::GetCursorPosY() + std::max(avail.y - play_size.y - 24 * s, 16 * s);
+    const float bottom_y = ImGui::GetCursorPosY() + std::max(avail.y - play_size.y - 30 * s, 16 * s);
     ImGui::SetCursorPosY(bottom_y);
-    bool pressed = false;
+    const float gap = 14 * s, right = 18 * s;
     if (app.booted) {
-        const ImVec2 small(150 * s, play_size.y);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - 2 * (small.x + 12 * s) - 24 * s);
-        big_button(app, "Quit game", false, small, &pressed);
-        if (pressed) app.req_quit_game = true;
-        ImGui::SameLine(0, 12 * s);
-        big_button(app, "Reset", false, small, &pressed);
-        if (pressed) app.req_boot = true;
-        ImGui::SameLine(0, 12 * s);
-        big_button(app, "RESUME", true, play_size, &pressed);
+        const ImVec2 small(160 * s, play_size.y);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - 2 * (small.x + gap) - right);
+        if (big_button(app, "Quit game", false, small)) app.req_quit_game = true;
+        ImGui::SameLine(0, gap);
+        if (big_button(app, "Reset", false, small)) app.req_boot = true;
+        ImGui::SameLine(0, gap);
+        const bool resume = big_button(app, "RESUME", true, play_size, true);
         if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
-        if (pressed) {
+        if (resume) {
             app.menu_open = false;
+            app.touch.clear();
+            app.touch_menu.cancel();
             if (app.audio) SDL_ResumeAudioStreamDevice(app.audio);
         }
     } else if (app.slots[0].exists && have_disc) {
         // A resume point exists: continue from it, or start over.
-        const ImVec2 small(190 * s, play_size.y);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - small.x - 12 * s - 24 * s);
-        big_button(app, "New game", false, small, &pressed);
-        if (pressed) app.req_boot = true;
-        ImGui::SameLine(0, 12 * s);
-        big_button(app, "CONTINUE", true, play_size, &pressed);
+        const ImVec2 small(200 * s, play_size.y);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - small.x - gap - right);
+        if (big_button(app, "New game", false, small)) app.req_boot = true;
+        ImGui::SameLine(0, gap);
+        const bool cont = big_button(app, "CONTINUE", true, play_size, true);
         if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
-        if (pressed) app.load_state_slot(0);
+        if (cont) app.load_state_slot(0);
         const std::string where = app.slots[0].level.empty() ? "" : "  ·  " + Mapper::level_title(app.slots[0].level);
-        const float tw = ImGui::CalcTextSize(("Resume point " + app.slots[0].when + where).c_str()).x;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - tw - 24 * s);
-        muted("Resume point %s%s", app.slots[0].when.c_str(), where.c_str());
+        const std::string line = "Resume point " + app.slots[0].when + where;
+        const float tw = ImGui::CalcTextSize(line.c_str()).x;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - tw - right);
+        muted("%s", line.c_str());
     } else {
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - 24 * s);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail.x - play_size.x - right);
         ImGui::BeginDisabled(!have_disc);
-        big_button(app, "PLAY", true, play_size, &pressed);
+        const bool play = big_button(app, "PLAY", true, play_size, true);
         ImGui::EndDisabled();
         if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
-        if (pressed) app.req_boot = true;
+        if (play) app.req_boot = true;
     }
+}
+
+// Settings > Touch controls (Android, or the desktop touch simulation).
+void touch_settings(App& app) {
+    Config& c = app.cfg;
+    const float s = app.ui_scale;
+    bool dirty = false;
+    section_title(app, "TOUCH CONTROLS",
+                  "D-pad on the left, the six buttons on the right, the picture in between. Saved for the next session.");
+    if (begin_rows("touch")) {
+        row("Show touch controls", "Off hides them for good, for a controller.");
+        dirty |= toggle("##touch", &c.touch_controls);
+        row("Hide with a controller", "Hidden while a controller is in use; back with the next touch.");
+        dirty |= toggle("##tauto", &c.touch_autohide);
+        row("Picture", "Between the controls, or full screen with the controls on top. The top-right button switches it too.");
+        static const char* const kModes[] = {"Between controls", "Full screen"};
+        dirty |= segmented("tmode", kModes, TOUCH_MODE_COUNT, &c.touch_mode);
+        row("Size");
+        dirty |= ImGui::SliderInt("##tsize", &c.touch_size, 60, 140, "%d%%");
+        row("Opacity");
+        dirty |= ImGui::SliderInt("##topa", &c.touch_opacity, 20, 100, "%d%%");
+        row("Lighting", "Glow of the violet and blue rims.");
+        dirty |= ImGui::SliderInt("##tglow", &c.touch_glow, 0, 100, c.touch_glow ? "%d%%" : "Off");
+        row("Height", "Moves the D-pad and the buttons up or down.");
+        dirty |= ImGui::SliderInt("##tvpos", &c.touch_vpos, -20, 20, c.touch_vpos ? "%+d" : "Default");
+        row("Vibration", "A short click on each press.");
+        dirty |= toggle("##thap", &c.touch_haptics);
+        row("Layout", "Drag each control to where your thumbs want it.");
+        const float bw = (ImGui::GetContentRegionAvail().x - 10 * s) * 0.5f;
+        if (ImGui::Button("Edit layout", ImVec2(bw, 0))) {
+            app.touch_edit = true;
+            app.touch.edit_begin(c);
+        }
+        ImGui::SameLine(0, 10 * s);
+        if (ImGui::Button("Restore default", ImVec2(bw, 0))) {
+            c.reset_touch_layout();
+            dirty = true;
+            app.show_toast("Touch layout restored", 2.0);
+        }
+        ImGui::EndTable();
+    }
+    if (dirty) c.save(app.cfg_path);
 }
 
 void page_settings(App& app) {
     Config& c = app.cfg;
     bool dirty = false;
 
+    if (app.touch_ui) touch_settings(app);
     section_title(app, "DISPLAY");
     if (begin_rows("display")) {
 #if !defined(__ANDROID__)
@@ -606,20 +802,10 @@ const char* rayman_hint(int a) {
 
 void page_controls(App& app) {
     Config& c = app.cfg;
-#if defined(__ANDROID__)
-    section_title(app, "TOUCH CONTROLS", "On-screen pad while playing. It hides while a controller is in use and comes back on a touch.");
-    if (begin_rows("touch")) {
-        row("Show touch controls");
-        if (toggle("##touch", &c.touch_controls)) c.save(app.cfg_path);
-        row("Size");
-        if (ImGui::SliderInt("##tsize", &c.touch_size, 50, 160, "%d%%")) c.save(app.cfg_path);
-        row("Opacity");
-        if (ImGui::SliderInt("##topa", &c.touch_opacity, 10, 100, "%d%%")) c.save(app.cfg_path);
-        ImGui::EndTable();
+    if (app.touch_ui) {
+        muted("Touch controls: Settings > Touch controls. Bluetooth and USB controllers work too; bindings below.");
+        ImGui::Dummy(ImVec2(0, 4 * app.ui_scale));
     }
-    muted("Bluetooth and USB controllers work too; bindings below.");
-    ImGui::Dummy(ImVec2(0, 8 * app.ui_scale));
-#endif
     static int device = 0;
     const char* const kDevices[] = {"Keyboard", "Controller"};
     segmented("device", kDevices, 2, &device, 420 * app.ui_scale);
@@ -840,7 +1026,7 @@ void page_saves(App& app) {
 void cheat_card(App& app, const char* id, const char* title, const char* desc, bool* v) {
     const float s = app.ui_scale;
     ImGui::PushID(id);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(*v ? rgba(44, 40, 30) : kPanel));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(*v ? kSelCard : kPanel));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * s, 12 * s));
     ImGui::BeginChild("card", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PushFont(app.font_bold, 19.0f);
@@ -943,7 +1129,7 @@ void page_states(App& app) {
         if ((i - 1) % cols) ImGui::SameLine(0, gap);
         ImGui::PushID(i);
         const bool cur = c.state_slot == i;
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(cur ? rgba(44, 40, 30) : kPanel));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(cur ? kSelCard : kPanel));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 10 * s));
         ImGui::BeginChild("slot", ImVec2(cw, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
         const float iw = ImGui::GetContentRegionAvail().x;
@@ -1210,23 +1396,176 @@ void page_map(App& app) {
 
 // ---------------------------------------------------------------- frame
 
+// ---------------------------------------------------------------- about
+
+constexpr const char* kRepoUrl = "https://github.com/Ald3b4r4n/ThunderMan";
+constexpr const char* kReleasesUrl = "https://github.com/Ald3b4r4n/ThunderMan/releases";
+constexpr const char* kPortfolioUrl = "https://www.antoniorafael.com.br/";
+constexpr const char* kCompanyUrl = "https://www.arsoftwaredevelopment.com.br/";
+
+// A link line: label on the left, host on the right, the whole row taps.
+void link_row(App& app, const char* label, const char* host, const char* url) {
+    const float s = app.ui_scale;
+    ImGui::PushID(url);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight() * 1.25f);
+    if (ImGui::InvisibleButton("link", size)) SDL_OpenURL(url);
+    const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 q(p.x + size.x, p.y + size.y);
+    dl->AddRectFilled(p, q, hov ? rgba(50, 44, 108, 220) : rgba(24, 22, 54, 200), 10 * s);
+    dl->AddRect(p, q, kRim, 10 * s, 1.0f);
+    const float ty = p.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f;
+    dl->AddText(ImVec2(p.x + 14 * s, ty), rgba(240, 240, 255), label);
+    const ImVec2 hs = ImGui::CalcTextSize(host);
+    const float ax = q.x - 16 * s, ay = p.y + size.y * 0.5f, a = 4.5f * s;
+    dl->AddText(ImVec2(ax - 12 * s - hs.x, ty), hov ? rgba(190, 172, 255) : rgba(150, 154, 198), host);
+    dl->AddLine(ImVec2(ax - a, ay - a), ImVec2(ax, ay), rgba(190, 172, 255), 1.6f * s);
+    dl->AddLine(ImVec2(ax, ay), ImVec2(ax - a, ay + a), rgba(190, 172, 255), 1.6f * s);
+    ImGui::PopID();
+}
+
+void page_about(App& app) {
+    const float s = app.ui_scale;
+    const float full = ImGui::GetContentRegionAvail().x;
+
+    // App: a lit gradient card with the mark, version and links
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = 178 * s, round = 18 * s;
+        const ImVec2 q(p.x + full, p.y + h);
+        glow(dl, p, q, round, 12 * s, 120, 90, 255, 60);
+        fill_gradient(dl, p, q, rgba(110, 64, 230), rgba(40, 96, 220), round, ImVec2(1, 1));
+        dl->AddRect(p, q, rgba(214, 200, 255, 110), round, 1.0f);
+        draw_logo(dl, ImVec2(p.x + 22 * s, p.y + 22 * s), 56 * s);
+        ImGui::PushFont(app.font_title, 26.0f);
+        dl->AddText(ImVec2(p.x + 94 * s, p.y + 22 * s), rgba(255, 255, 255), "ThunderMan");
+        ImGui::PopFont();
+        char ver[64];
+        std::snprintf(ver, sizeof(ver), "version %s  ·  Rayman (Sega Saturn) native port", TM_VERSION);
+        ImGui::PushFont(app.font_body, 14.0f);
+        dl->AddText(ImVec2(p.x + 94 * s, p.y + 56 * s), rgba(230, 226, 255, 220), ver);
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 22 * s, p.y + 92 * s));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + full - 44 * s);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 0.94f));
+        ImGui::TextUnformatted("Free and open source. Runs Rayman natively on Windows and Android from your own disc image; "
+                               "everything stays on your device.");
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 22 * s, q.y - ImGui::GetFrameHeight() - 16 * s));
+        ImGui::PushStyleColor(ImGuiCol_Button, col4(rgba(255, 255, 255, 40)));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col4(rgba(255, 255, 255, 70)));
+        ImGui::PushStyleColor(ImGuiCol_Border, col4(rgba(255, 255, 255, 90)));
+        if (ImGui::Button("Source code")) SDL_OpenURL(kRepoUrl);
+        ImGui::SameLine(0, 10 * s);
+        if (ImGui::Button("All versions")) SDL_OpenURL(kReleasesUrl);
+        ImGui::PopStyleColor(3);
+        ImGui::SetCursorScreenPos(ImVec2(p.x, q.y + 12 * s));
+        ImGui::Dummy(ImVec2(full, 0));
+    }
+
+    // Developer
+    card_begin(app, "dev");
+    {
+        card_label(app, "DEVELOPER");
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float d = 56 * s;
+        const ImVec2 c(p.x + d * 0.5f, p.y + d * 0.5f);
+        for (int i = 5; i >= 1; i--) dl->AddCircleFilled(c, d * 0.5f + i * 2.0f * s, rgba(130, 96, 255, 14), 48);
+        const int v0 = dl->VtxBuffer.Size;
+        dl->AddCircleFilled(c, d * 0.5f, IM_COL32_WHITE, 48);
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, p, ImVec2(p.x + d, p.y + d), rgba(156, 96, 255),
+                                                      rgba(52, 120, 255));
+        ImGui::PushFont(app.font_title, 22.0f);
+        const ImVec2 ts = ImGui::CalcTextSize("AR");
+        dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), rgba(255, 255, 255), "AR");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(d, d));
+        ImGui::SameLine(0, 14 * s);
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(0, 4 * s));
+        ImGui::PushFont(app.font_bold, 20.0f);
+        ImGui::TextUnformatted("Ant\xC3\xB4nio Rafael");
+        ImGui::PopFont();
+        muted("Full Stack Developer");
+        ImGui::EndGroup();
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted("Full Stack developer focused on React, Node, Kotlin and SQL/NoSQL databases. Founder of "
+                               "AR Software Development, a software house that builds polished web systems, mobile apps, "
+                               "automations and MVPs.");
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        link_row(app, "Portfolio", "antoniorafael.com.br", kPortfolioUrl);
+        link_row(app, "AR Software Development", "arsoftwaredevelopment.com.br", kCompanyUrl);
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        if (big_button(app, "I want an app like this", true, ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight() * 1.35f)))
+            SDL_OpenURL(kCompanyUrl);
+        ImGui::Dummy(ImVec2(0, 4 * s));
+    }
+    card_end();
+    ImGui::Dummy(ImVec2(0, 2 * s));
+
+    // Responsible use
+    card_begin(app, "legal");
+    card_label(app, "RESPONSIBLE USE");
+    ImGui::PushTextWrapPos(0.0f);
+    muted("ThunderMan is an independent project, not affiliated with Ubisoft or Sega. It contains no game data: "
+          "play only your own copy of the disc. Rayman is a trademark of its owners.");
+    ImGui::PopTextWrapPos();
+    card_end();
+
+    // Footer: Made with a heart in Brazil
+    {
+        ImGui::Dummy(ImVec2(0, 8 * s));
+        const char* a = "Made with";
+        const char* b = "in Brazil";
+        const ImVec2 sa = ImGui::CalcTextSize(a), sb = ImGui::CalcTextSize(b);
+        const float hw = sa.y * 0.8f, gap = 6 * s, total = sa.x + gap + hw + gap + sb.x;
+        const ImVec2 p(ImGui::GetCursorScreenPos().x + (full - total) * 0.5f, ImGui::GetCursorScreenPos().y);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImU32 mc = ImGui::GetColorU32(kMuted);
+        dl->AddText(p, mc, a);
+        const float hx = p.x + sa.x + gap, hy = p.y + sa.y * 0.18f, r = hw * 0.27f;
+        const ImU32 heart = rgba(255, 92, 140);
+        dl->AddCircleFilled(ImVec2(hx + r, hy + r), r, heart, 16);
+        dl->AddCircleFilled(ImVec2(hx + hw - r, hy + r), r, heart, 16);
+        dl->AddTriangleFilled(ImVec2(hx + 0.02f * hw, hy + r * 1.25f), ImVec2(hx + hw * 0.98f, hy + r * 1.25f), ImVec2(hx + hw * 0.5f, hy + hw * 0.92f), heart);
+        dl->AddText(ImVec2(hx + hw + gap, p.y), mc, b);
+        ImGui::Dummy(ImVec2(full, sa.y));
+    }
+}
+
 void nav_item(App& app, int page) {
     const float s = app.ui_scale;
     const bool sel = app.page == page;
     ImGui::PushID(page);
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 size(ImGui::GetContentRegionAvail().x, 44 * s);
-    if (ImGui::InvisibleButton("nav", size)) app.page = page;
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, 41 * s);
+    if (ImGui::InvisibleButton("nav", size)) {
+        app.page = page;
+        app.browser_open = false;
+    }
     const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (sel || hov) dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), sel ? kPanel : rgba(24, 29, 52), 8 * s);
-    if (sel) dl->AddRectFilled(ImVec2(p.x, p.y + 10 * s), ImVec2(p.x + 3 * s, p.y + size.y - 10 * s), kAccentU, 2 * s);
-    ImGui::PushFont(app.font_bold, 16.0f);
-    std::string label = kPageNames[page];
-    std::transform(label.begin(), label.end(), label.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
-    const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
-    dl->AddText(ImVec2(p.x + 16 * s, p.y + (size.y - ts.y) * 0.5f), sel ? kAccentU : (hov ? rgba(230, 234, 248) : rgba(150, 158, 190)),
-                label.c_str());
+    const ImVec2 q(p.x + size.x, p.y + size.y);
+    const float round = 12 * s;
+    if (sel) {
+        glow(dl, p, q, round, 8 * s, 120, 90, 255, 50);
+        fill_gradient(dl, p, q, kViolet, kBlue, round, ImVec2(1, 0), 0.38f);
+        dl->AddRect(p, q, rgba(170, 146, 255, 130), round, 1.0f);
+        dl->AddRectFilled(ImVec2(p.x + 5 * s, p.y + 12 * s), ImVec2(p.x + 8 * s, q.y - 12 * s), rgba(225, 216, 255), 2 * s);
+    } else if (hov) {
+        dl->AddRectFilled(p, q, rgba(40, 36, 86, 170), round);
+    }
+    const ImU32 col = sel ? rgba(255, 255, 255) : hov ? rgba(226, 228, 250) : rgba(150, 154, 198);
+    draw_page_icon(dl, page, ImVec2(p.x + 31 * s, p.y + size.y * 0.5f), 9.0f * s, col);
+    ImGui::PushFont(app.font_bold, 15.5f);
+    const ImVec2 ts = ImGui::CalcTextSize(kPageNames[page]);
+    dl->AddText(ImVec2(p.x + 54 * s, p.y + (size.y - ts.y) * 0.5f), col, kPageNames[page]);
     ImGui::PopFont();
     ImGui::PopID();
 }
@@ -1314,9 +1653,6 @@ void disc_browser(App& app) {
         }
         ImGui::PopStyleColor();
     }
-    // Drag to scroll with a finger
-    if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6.0f * s))
-        ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
     ImGui::EndChild();
 }
 #endif
@@ -1324,68 +1660,75 @@ void disc_browser(App& app) {
 void draw_menu(App& app) {
     const float s = app.ui_scale;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(vp->Pos);
-    ImGui::SetNextWindowSize(vp->Size);
-    ImGui::SetNextWindowBgAlpha(app.booted ? 0.0f : 1.0f);
+    // Keep the menu clear of display cutouts; the background still fills the screen.
+    ImVec2 wp = vp->Pos, ws = vp->Size;
+    if (app.touch_ui && app.safe.w > 0 && app.safe.h > 0) {
+        wp = ImVec2(vp->Pos.x + app.safe.x, vp->Pos.y + app.safe.y);
+        ws = ImVec2(app.safe.w, app.safe.h);
+    }
+    const ImVec2 va = vp->Pos, vb(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y);
+    const double t = ImGui::GetTime();
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    const float side_w = 236 * s;
+
+    // Background: the backdrop in the launcher, the dimmed game in game
+    if (app.booted) {
+        bg->AddRectFilled(va, vb, rgba(6, 6, 18, 212));
+    } else {
+        draw_backdrop(bg, ImVec2(wp.x + side_w, va.y), vb, t);
+        if (app.page != PAGE_HOME) bg->AddRectFilled(ImVec2(wp.x + side_w, va.y), vb, rgba(9, 9, 22, 200));
+        else
+            bg->AddRectFilledMultiColor(ImVec2(wp.x + side_w, va.y), ImVec2(vb.x, va.y + vp->Size.y * 0.6f), rgba(9, 9, 22, 225),
+                                        rgba(9, 9, 22, 150), rgba(9, 9, 22, 0), rgba(9, 9, 22, 0));
+    }
+    // Sidebar glass, from the screen edge, with a lit right rim
+    bg->AddRectFilled(va, ImVec2(wp.x + side_w, vb.y), app.booted ? rgba(12, 11, 28, 236) : kSidebar);
+    bg->AddRectFilledMultiColor(ImVec2(wp.x + side_w - 1, va.y), ImVec2(wp.x + side_w + 1, vb.y), rgba(150, 120, 255, 30),
+                                rgba(150, 120, 255, 30), rgba(80, 130, 255, 150), rgba(80, 130, 255, 150));
+
+    ImGui::SetNextWindowPos(wp);
+    ImGui::SetNextWindowSize(ws);
+    ImGui::SetNextWindowBgAlpha(0.0f);
     ImGui::Begin("##menu", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoBringToFrontOnFocus);
-    const double t = ImGui::GetTime();
-    ImDrawList* bg = ImGui::GetWindowDrawList();
-    const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    const float side_w = 250 * s;
-
-    // Content background: storm art in the launcher, the dimmed game in-game
-    const ImVec2 ca(wp.x + side_w, wp.y), cb(wp.x + ws.x, wp.y + ws.y);
-    if (app.booted) {
-        bg->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), rgba(8, 10, 22, 205));
-    } else if (app.page == PAGE_HOME) {
-        draw_storm(bg, ca, cb, t);
-        bg->AddRectFilledMultiColor(ca, ImVec2(cb.x, ca.y + ws.y * 0.55f), rgba(18, 22, 40, 250), rgba(18, 22, 40, 250),
-                                    rgba(18, 22, 40, 0), rgba(18, 22, 40, 0));
-    } else {
-        bg->AddRectFilled(ca, cb, kContent);
-    }
 
     // Sidebar
-    bg->AddRectFilled(wp, ImVec2(wp.x + side_w, wp.y + ws.y), app.booted ? rgba(13, 16, 30, 235) : kSidebar);
-    bg->AddLine(ImVec2(wp.x + side_w, wp.y), ImVec2(wp.x + side_w, wp.y + ws.y), kLine);
     ImGui::SetCursorPos(ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * s, 18 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 18 * s));
     ImGui::BeginChild("sidebar", ImVec2(side_w, ws.y), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        draw_logo(dl, p, 46 * s);
-        ImGui::PushFont(app.font_title, 21.0f);
-        dl->AddText(ImVec2(p.x + 58 * s, p.y + 2 * s), kAccentU, "THUNDERMAN");
+        draw_logo(dl, ImVec2(p.x + 4 * s, p.y), 42 * s);
+        ImGui::PushFont(app.font_title, 20.0f);
+        dl->AddText(ImVec2(p.x + 58 * s, p.y + 1 * s), rgba(255, 255, 255), "ThunderMan");
         ImGui::PopFont();
-        ImGui::PushFont(app.font_body, 13.5f);
-        dl->AddText(ImVec2(p.x + 58 * s, p.y + 27 * s), rgba(150, 158, 190), "Rayman  ·  Sega Saturn");
+        ImGui::PushFont(app.font_body, 13.0f);
+        dl->AddText(ImVec2(p.x + 58 * s, p.y + 25 * s), rgba(160, 156, 214), "Rayman  ·  Sega Saturn");
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0, 66 * s));
+        ImGui::Dummy(ImVec2(0, 58 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 4 * s));
         for (int pg = 0; pg < PAGE_COUNT; pg++) nav_item(app, pg);
+        ImGui::PopStyleVar();
 
         // Footer
-        const float fy = ImGui::GetWindowHeight() - 86 * s;
+        const float fy = ImGui::GetWindowHeight() - 78 * s;
         if (ImGui::GetCursorPosY() < fy) ImGui::SetCursorPosY(fy);
-        const ImVec2 f = ImGui::GetCursorScreenPos();
-        dl->AddLine(ImVec2(f.x, f.y), ImVec2(f.x + ImGui::GetContentRegionAvail().x, f.y), kLine);
-        ImGui::Dummy(ImVec2(0, 6 * s));
         const char* pn = app.pad ? SDL_GetGamepadName(app.pad) : nullptr;
-        ImGui::PushStyleColor(ImGuiCol_Text, pn ? kGood : kMuted);
-#if defined(__ANDROID__)
-        ImGui::TextUnformatted(pn ? "Controller ready" : "Touch controls");
-        ImGui::PopStyleColor();
-        ImGui::PushFont(app.font_body, 13.0f);
-        muted("%s", pn ? pn : "Pair a Bluetooth controller any time");
-        muted("v%s  ·  %s", TM_VERSION, app.booted ? "Back: return to game" : "Back / MENU: menu in game");
-#else
-        ImGui::TextUnformatted(pn ? "Controller ready" : "Keyboard");
-        ImGui::PopStyleColor();
-        ImGui::PushFont(app.font_body, 13.0f);
-        muted("%s", pn ? pn : "Connect an Xbox controller any time");
-        muted("v%s  ·  %s", TM_VERSION, app.booted ? "Esc / View: back to game" : "Esc / View: menu in game");
-#endif
+        const ImVec2 f = ImGui::GetCursorScreenPos();
+        dl->AddCircleFilled(ImVec2(f.x + 6 * s, f.y + 11 * s), 4 * s, pn ? rgba(90, 222, 150) : rgba(176, 150, 255));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 18 * s);
+        ImGui::PushFont(app.font_bold, 14.5f);
+        ImGui::TextUnformatted(pn ? "Controller ready" : app.touch_ui ? "Touch controls" : "Keyboard");
+        ImGui::PopFont();
+        ImGui::PushFont(app.font_body, 12.5f);
+        if (app.touch_ui) {
+            muted("%s", pn ? pn : "Pair a Bluetooth controller any time");
+            muted("v%s  ·  %s", TM_VERSION, app.booted ? "Back: return to game" : "Back / Menu: menu in game");
+        } else {
+            muted("%s", pn ? pn : "Connect an Xbox controller any time");
+            muted("v%s  ·  %s", TM_VERSION, app.booted ? "Esc / View: back to game" : "Esc / View: menu in game");
+        }
         ImGui::PopFont();
     }
     ImGui::EndChild();
@@ -1393,24 +1736,26 @@ void draw_menu(App& app) {
 
     // Header + page
     ImGui::SetCursorPos(ImVec2(side_w, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(40 * s, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 0));
     ImGui::BeginChild("content", ImVec2(ws.x - side_w, ws.y), ImGuiChildFlags_AlwaysUseWindowPadding);
     {
-        ImGui::Dummy(ImVec2(0, 14 * s));
-        ImGui::PushFont(app.font_bold, 16.0f);
-        ImGui::TextUnformatted(kPageNames[app.page]);
+        ImGui::Dummy(ImVec2(0, 12 * s));
+        ImGui::PushFont(app.font_title, 22.0f);
+        ImGui::TextUnformatted(app.browser_open ? "Choose disc" : kPageNames[app.page]);
         ImGui::PopFont();
         ImGui::SameLine(0, 18 * s);
         ImGui::PushFont(app.font_body, 13.0f);
-        ImGui::AlignTextToFramePadding();
-        muted("%s", app.cfg.disc.empty() ? "no disc" : app.cfg.disc.c_str());
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 9 * s);
+        muted("%s", app.cfg.disc.empty() ? "no disc" : file_name(app.cfg.disc).c_str());
         ImGui::PopFont();
         const ImVec2 lp = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(lp.x - 40 * s, lp.y), ImVec2(lp.x + ImGui::GetContentRegionAvail().x + 40 * s, lp.y), kLine);
-        ImGui::Dummy(ImVec2(0, 14 * s));
+        const float lw = ImGui::GetContentRegionAvail().x + 36 * s;
+        ImGui::GetWindowDrawList()->AddRectFilledMultiColor(ImVec2(lp.x - 36 * s, lp.y), ImVec2(lp.x + lw, lp.y + 1), rgba(150, 118, 255, 150),
+                                                            rgba(70, 130, 255, 20), rgba(70, 130, 255, 20), rgba(150, 118, 255, 150));
+        ImGui::Dummy(ImVec2(0, 12 * s));
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-        const bool fixed = app.page == PAGE_HOME || app.page == PAGE_MAP;
+        const bool fixed = app.page == PAGE_MAP && !app.browser_open;
         ImGui::BeginChild("page", ImVec2(0, 0), 0, fixed ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0);
 #if defined(__ANDROID__)
         if (app.browser_open) { disc_browser(app); } else
@@ -1423,14 +1768,9 @@ void draw_menu(App& app) {
         case PAGE_CHEATS: page_cheats(app); break;
         case PAGE_STATES: page_states(app); break;
         case PAGE_MAP: page_map(app); break;
+        case PAGE_ABOUT: page_about(app); break;
         }
         ImGui::Dummy(ImVec2(0, 20 * s));
-#if defined(__ANDROID__)
-        // Drag to scroll with a finger (not while a control is being used)
-        if (!fixed && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemActive() &&
-            ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6.0f * s))
-            ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
-#endif
         ImGui::EndChild();
         ImGui::PopStyleVar();
     }
@@ -1443,6 +1783,97 @@ void draw_menu(App& app) {
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) app.page = (app.page + 1) % PAGE_COUNT;
     }
     ImGui::End();
+}
+
+// Layout editor for the touch controls: the controls are dragged directly; a
+// small panel in the picture area holds the size and height and Done / Reset /
+// Cancel.
+void touch_editor(App& app) {
+    Config& c = app.cfg;
+    const float s = app.ui_scale;
+    static int last_frame = -10;
+    static int b_size = 100, b_vpos = 0;
+    static float b_off[TE_COUNT][2];
+    if (ImGui::GetFrameCount() - last_frame > 1) {  // just opened: keep what to go back to
+        b_size = c.touch_size;
+        b_vpos = c.touch_vpos;
+        std::memcpy(b_off, c.touch_off, sizeof(b_off));
+    }
+    last_frame = ImGui::GetFrameCount();
+
+    const SDL_FRect pa = app.touch.picture_area();
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    if (!app.booted) {  // no game yet: show where the picture goes
+        const ImVec2 a(pa.x, pa.y), b(pa.x + pa.w, pa.y + pa.h);
+        bg->AddRectFilledMultiColor(a, b, rgba(20, 16, 46), rgba(14, 18, 50), rgba(26, 18, 60), rgba(16, 14, 40));
+        for (int i = 1; i < 8; i++) {
+            bg->AddLine(ImVec2(a.x + pa.w * i / 8, a.y), ImVec2(a.x + pa.w * i / 8, b.y), rgba(120, 100, 220, 26));
+            bg->AddLine(ImVec2(a.x, a.y + pa.h * i / 8), ImVec2(b.x, a.y + pa.h * i / 8), rgba(120, 100, 220, 26));
+        }
+        bg->AddRect(a, b, rgba(150, 126, 255, 90), 0, 1.0f);
+        ImGui::PushFont(app.font_bold, 15.0f);
+        const ImVec2 ts = ImGui::CalcTextSize("GAME PICTURE");
+        bg->AddText(ImVec2(a.x + (pa.w - ts.x) * 0.5f, a.y + 14 * s), rgba(170, 160, 230, 160), "GAME PICTURE");
+        ImGui::PopFont();
+    } else {
+        bg->AddRectFilled(ImVec2(0, 0), ImGui::GetMainViewport()->Size, rgba(0, 0, 0, 90));
+    }
+
+    const float w = std::min(pa.w * 0.94f, 520 * s);
+    ImGui::SetNextWindowPos(ImVec2(pa.x + pa.w * 0.5f, pa.y + pa.h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(w, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18 * s, 16 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, col4(rgba(18, 16, 42, 236)));
+    ImGui::PushStyleColor(ImGuiCol_Border, col4(rgba(150, 126, 255, 140)));
+    ImGui::Begin("##touchedit", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushFont(app.font_bold, 18.0f);
+    ImGui::TextUnformatted("Touch layout");
+    ImGui::PopFont();
+    ImGui::PushTextWrapPos(0.0f);
+    muted("Drag a control to move it.");
+    ImGui::PopTextWrapPos();
+    const float lw = 90 * s;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Size");
+    ImGui::SameLine(lw);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::SliderInt("##esize", &c.touch_size, 60, 140, "%d%%");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Height");
+    ImGui::SameLine(lw);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::SliderInt("##evpos", &c.touch_vpos, -20, 20, c.touch_vpos ? "%+d" : "Default");
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    const float bw = (ImGui::GetContentRegionAvail().x - 2 * 10 * s) / 3;
+    bool close = false;
+    if (big_button(app, "Done", true, ImVec2(bw, ImGui::GetFrameHeight() * 1.2f))) {
+        std::memcpy(c.touch_off, app.touch.edited(), sizeof(c.touch_off));
+        c.save(app.cfg_path);
+        app.show_toast("Touch layout saved", 2.0);
+        close = true;
+    }
+    ImGui::SameLine(0, 10 * s);
+    if (big_button(app, "Reset", false, ImVec2(bw, ImGui::GetFrameHeight() * 1.2f))) {
+        app.touch.edit_reset();
+        c.touch_size = 100;
+        c.touch_vpos = 0;
+    }
+    ImGui::SameLine(0, 10 * s);
+    if (big_button(app, "Cancel", false, ImVec2(bw, ImGui::GetFrameHeight() * 1.2f))) {
+        c.touch_size = b_size;
+        c.touch_vpos = b_vpos;
+        std::memcpy(c.touch_off, b_off, sizeof(b_off));
+        close = true;
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+    if (close) {
+        app.touch.edit_end();
+        app.touch_edit = false;
+    }
 }
 
 }  // namespace
@@ -1595,26 +2026,32 @@ void App::ui_frame() {
     }
 
     refresh_slots();
-    if (menu_open || !booted) draw_menu(*this);
     ImDrawList* fg = ImGui::GetForegroundDrawList();
-    touch.layout(float(ww), float(wh), cfg.touch_size);
-    if (booted && !menu_open && touch_visible()) touch.draw(fg, font_bold, cfg.touch_opacity, fast);
+    if (touch_edit) touch_editor(*this);
+    else if (menu_open || !booted) draw_menu(*this);
+    const bool hud = touch_ui && (touch_edit || (booted && !menu_open && touch_visible()));
+    if (hud) touch.draw(fg, font_bold, cfg, fast, ImGui::GetIO().DeltaTime);
     if (booted && !menu_open && cfg.show_fps) {
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.0f FPS%s", fps, fast ? "  >>" : "");
-        const ImVec2 p(12 * ui_scale, 10 * ui_scale);
-        fg->AddText(font_bold, 18.0f * ui_scale, ImVec2(p.x + 1, p.y + 1), rgba(0, 0, 0, 200), buf);
-        fg->AddText(font_bold, 18.0f * ui_scale, p, kAccentU, buf);
+        const float fs = 18.0f * ui_scale;
+        const ImVec2 ts = font_bold->CalcTextSizeA(fs, FLT_MAX, 0.0f, buf);
+        // Top left, or top centre when the touch Menu button has the corner
+        const ImVec2 p = hud ? ImVec2((ww - ts.x) * 0.5f, 8 * ui_scale) : ImVec2(12 * ui_scale, 10 * ui_scale);
+        fg->AddText(font_bold, fs, ImVec2(p.x + 1, p.y + 1), rgba(0, 0, 0, 200), buf);
+        fg->AddText(font_bold, fs, p, kAccentU, buf);
     }
     if (!toast.empty() && SDL_GetTicksNS() < toast_until) {
         const float fs = 16.0f * ui_scale;
         const ImVec2 ts = font_body->CalcTextSizeA(fs, FLT_MAX, 0.0f, toast.c_str());
-        const ImVec2 pad(16 * ui_scale, 10 * ui_scale);
-        const ImVec2 a((ww - ts.x) * 0.5f - pad.x, wh - ts.y - 2 * pad.y - 24 * ui_scale);
+        const ImVec2 pad(18 * ui_scale, 10 * ui_scale);
+        // Bottom centre, or near the top while the touch controls hold the bottom
+        const float y = hud ? 40 * ui_scale : wh - ts.y - 2 * pad.y - 24 * ui_scale;
+        const ImVec2 a((ww - ts.x) * 0.5f - pad.x, y);
         const ImVec2 b(a.x + ts.x + 2 * pad.x, a.y + ts.y + 2 * pad.y);
-        fg->AddRectFilled(a, b, rgba(22, 27, 50, 240), 10 * ui_scale);
-        fg->AddRect(a, b, kLine, 10 * ui_scale);
-        fg->AddText(font_body, fs, ImVec2(a.x + pad.x, a.y + pad.y), rgba(232, 236, 248), toast.c_str());
+        fg->AddRectFilled(a, b, rgba(20, 18, 46, 240), (b.y - a.y) * 0.5f);
+        fg->AddRect(a, b, rgba(150, 126, 255, 140), (b.y - a.y) * 0.5f, 1.0f);
+        fg->AddText(font_body, fs, ImVec2(a.x + pad.x, a.y + pad.y), rgba(236, 236, 252), toast.c_str());
     }
 }
 

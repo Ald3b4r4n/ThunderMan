@@ -1,51 +1,91 @@
 // ThunderMan - on-screen touch controls (Android)
+//
+// Three regions in landscape: the D-pad on the left, the picture in the middle
+// and the six action buttons (a ring: Y at 12 o'clock, then Z, C, B, A, X
+// clockwise) on the right. L and R sit above the two clusters, START in a strip
+// under the picture, Menu in the top-left corner, display mode and fast forward
+// in the top-right corner. Everything is sized from the screen height, so the
+// layout follows any resolution, aspect ratio or display cutout.
 #pragma once
 #include "core/common.h"
+#include "frontend/config.h"
 #include <SDL3/SDL.h>
 #include <map>
-#include <vector>
 
 struct ImDrawList;
 struct ImFont;
 
 namespace thunder {
 
-class TouchControls {
+class TouchHud {
 public:
-    // Places the controls for a window of ww x wh pixels; size_pct scales them.
-    void layout(float ww, float wh, int size_pct);
-    // Finger events. `active`: the controls are on screen (new touches count).
-    void finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active);
-    void clear() { fingers_.clear(); }
-    u16 buttons();              // Saturn pad bits held right now
-    bool take_menu();           // the Menu button was tapped (reported once)
-    bool take_fast();           // the fast forward button was tapped (reported once)
-    void draw(ImDrawList* dl, ImFont* font, int opacity_pct, bool fast) const;
+    // Places everything for a window of `win` (safe area `safe`, both in window
+    // coordinates). `aspect` is the picture's width / height, 0 to fill the area.
+    void layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect, const Config& c);
+    // Where the picture goes: between the controls (split layout) or the whole window.
+    SDL_FRect picture_area() const { return picture_; }
+    bool split() const { return split_; }
 
-    bool used = false;          // touched since the last controller button press
+    // Finger events while playing. `active`: the controls are on screen.
+    void finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active);
+    void clear();                       // lift every finger (menu opened, app paused)
+    u16 buttons();                      // Saturn pad bits held right now
+    bool take_menu() { return take(menu_tap_); }
+    bool take_display() { return take(display_tap_); }
+    bool take_fast() { return take(fast_tap_); }
+    bool take_haptic() { return take(haptic_); }  // something was just pressed
+
+    void draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, float dt);
+
+    // Layout editor: drag whole controls around; offsets are kept in `off`.
+    void edit_begin(const Config& c);
+    bool edit_finger(const SDL_TouchFingerEvent& f, Uint32 type);  // false: not on a control
+    bool edit_dragging() const { return drag_ >= 0; }
+    void edit_mouse(float x, float y, bool down);  // the same with a mouse (desktop)
+    const float (*edited() const)[2] { return off_; }
+    bool editing() const { return editing_; }
+    void edit_end() { editing_ = false; drag_ = -1; }
+    void edit_reset();
+
+    bool used = false;                  // touched since the last controller button press
 
 private:
-    enum Kind { kPadButton, kMenu, kFast };
-    struct Button {
-        Kind kind;
-        u16 bit;
-        const char* label;
-        float x, y;             // centre
-        float w, h;             // round when w == 0 (h = radius)
-    };
-    struct Finger {
-        float x, y;             // pixels
-        bool dpad;              // started on the D-pad: steers it until lifted
-    };
-    bool hit(const Button& b, float x, float y, float grow) const;
-    u16 dpad_bits(float x, float y) const;
+    struct Circle { float x, y, r; };
+    struct Pill { float x, y, w, h; };
+    enum Owner { kNone, kDpad, kActions, kPills };
+    struct Finger { float x, y; Owner owner; };
 
-    std::map<SDL_FingerID, Finger> fingers_;
-    std::vector<Button> buttons_;
+    static bool take(bool& f) { const bool t = f; f = false; return t; }
+    bool in_pill(const Pill& p, float x, float y, float grow) const;
+    bool in_circle(const Circle& c, float x, float y, float grow) const;
+    u16 dpad_bits(float x, float y) const;
+    int action_at(float x, float y) const;  // 0..5 (Y Z C B A X), -1 for none
+    int element_at(float x, float y) const;
+    void anchor(int e, float& x, float& y);  // element centre, with the editor offset applied
+
+    // Layout (window coordinates)
     float ww_ = 1, wh_ = 1;
-    float dpad_x_ = 0, dpad_y_ = 0, dpad_r_ = 1;
-    bool menu_tap_ = false, fast_tap_ = false;
-    u16 held_ = 0;              // last result of buttons(), for drawing
+    SDL_FRect picture_{0, 0, 1, 1};
+    bool split_ = false;
+    Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{};
+    Pill l_{}, r_{}, start_{};
+    Circle act_[6]{};
+    float off_[TE_COUNT][2] = {};
+
+    // Input
+    std::map<SDL_FingerID, Finger> fingers_;
+    bool menu_tap_ = false, display_tap_ = false, fast_tap_ = false, haptic_ = false;
+    u16 held_ = 0, prev_held_ = 0;
+
+    // Editor
+    bool editing_ = false;
+    int drag_ = -1;
+    SDL_FingerID drag_finger_ = 0;
+    float drag_x_ = 0, drag_y_ = 0;
+
+    // Press animation, 0..1, per pad bit / tap button
+    float anim_[16] = {};
+    float anim_tap_[3] = {};
 };
 
 }  // namespace thunder

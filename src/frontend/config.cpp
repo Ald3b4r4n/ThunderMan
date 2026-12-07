@@ -40,6 +40,17 @@ int pad_from_string(const std::string& s) {
 
 }  // namespace
 
+const char* touch_element_key(int e) {
+    static const char* const k[TE_COUNT] = {"dpad", "actions", "l", "r", "start", "menu", "display", "fast"};
+    return e >= 0 && e < TE_COUNT ? k[e] : "?";
+}
+
+void Config::reset_touch_layout() {
+    for (auto& o : touch_off) o[0] = o[1] = 0.0f;
+    touch_size = 100;
+    touch_vpos = 0;
+}
+
 const char* action_name(int a) { return kActions[a].name; }
 const char* action_key(int a) { return kActions[a].key; }
 u16 action_pad_bit(int a) { return kActions[a].bit; }
@@ -121,8 +132,21 @@ void Config::load(const std::string& path) {
     get_b("stick_as_dpad", stick_as_dpad);
     get_i("deadzone", deadzone, 5, 90);
     get_b("touch_controls", touch_controls);
-    get_i("touch_size", touch_size, 50, 160);
-    get_i("touch_opacity", touch_opacity, 10, 100);
+    get_b("touch_autohide", touch_autohide);
+    get_i("touch_size", touch_size, 60, 140);
+    get_i("touch_opacity", touch_opacity, 20, 100);
+    get_i("touch_glow", touch_glow, 0, 100);
+    get_i("touch_vpos", touch_vpos, -20, 20);
+    get_b("touch_haptics", touch_haptics);
+    get_i("touch_mode", touch_mode, 0, TOUCH_MODE_COUNT - 1);
+    for (int e = 0; e < TE_COUNT; e++) {
+        auto it = kv.find(std::string("touch_off_") + touch_element_key(e));
+        float x = 0, y = 0;
+        if (it != kv.end() && std::sscanf(it->second.c_str(), "%f,%f", &x, &y) == 2) {
+            touch_off[e][0] = std::clamp(x, -3.0f, 3.0f);
+            touch_off[e][1] = std::clamp(y, -1.0f, 1.0f);
+        }
+    }
     get_b("cheat_lives", cheat_lives);
     get_b("cheat_health", cheat_health);
     get_b("cheat_jump", cheat_jump);
@@ -168,7 +192,11 @@ void Config::save(const std::string& path) const {
     f << "scanlines=" << scanlines << "\nfsr_sharpness=" << fsr_sharpness << "\ncrt_mask=" << crt_mask << "\n";
     f << "volume=" << volume << "\nmusic_volume=" << music_volume << "\n";
     f << "stick_as_dpad=" << stick_as_dpad << "\ndeadzone=" << deadzone << "\n";
-    f << "touch_controls=" << touch_controls << "\ntouch_size=" << touch_size << "\ntouch_opacity=" << touch_opacity << "\n";
+    f << "touch_controls=" << touch_controls << "\ntouch_autohide=" << touch_autohide << "\ntouch_size=" << touch_size
+      << "\ntouch_opacity=" << touch_opacity << "\ntouch_glow=" << touch_glow << "\ntouch_vpos=" << touch_vpos
+      << "\ntouch_haptics=" << touch_haptics << "\ntouch_mode=" << touch_mode << "\n";
+    for (int e = 0; e < TE_COUNT; e++)
+        f << "touch_off_" << touch_element_key(e) << "=" << touch_off[e][0] << "," << touch_off[e][1] << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";
     f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
     f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\ncheat_gold_fist=" << cheat_gold_fist

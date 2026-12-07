@@ -33,6 +33,12 @@ inline bool filter_needs_gpu(int f) { return f >= FILTER_XBR; }
 constexpr int kStateSlots = 8;  // numbered 1..8; 0 is the automatic "resume" state
 enum Aspect : int { ASPECT_4_3, ASPECT_PIXEL, ASPECT_STRETCH, ASPECT_COUNT };
 
+// On-screen controls that the layout editor can move (touch.h draws them).
+enum TouchElement : int { TE_DPAD, TE_ACTIONS, TE_L, TE_R, TE_START, TE_MENU, TE_DISPLAY, TE_FAST, TE_COUNT };
+const char* touch_element_key(int e);  // ini key suffix: "dpad", "actions", ...
+// Picture placement while the touch controls are shown
+enum TouchMode : int { TOUCH_SPLIT, TOUCH_OVERLAY, TOUCH_MODE_COUNT };
+
 struct Config {
     // Game
     std::string disc;
@@ -62,9 +68,17 @@ struct Config {
     int pad[ACT_COUNT];         // SDL_GamepadButton or kPad*
     bool stick_as_dpad = true;
     int deadzone = 35;          // %
-    bool touch_controls = true; // Android: on-screen pad (hidden while a controller is in use)
-    int touch_size = 100;       // %
-    int touch_opacity = 60;     // %
+    // Touch controls (Android)
+    bool touch_controls = true; // shown at all (off = hidden by hand)
+    bool touch_autohide = true; // hidden while a controller is in use, back on a touch
+    int touch_size = 100;       // 60..140 %
+    int touch_opacity = 90;     // 20..100 %
+    int touch_glow = 60;        // rim lighting, 0..100 %
+    int touch_vpos = 0;         // clusters up (-) or down (+), % of the screen height
+    bool touch_haptics = true;  // a short vibration on each press
+    int touch_mode = TOUCH_SPLIT;
+    float touch_off[TE_COUNT][2] = {};  // layout editor offsets, fractions of the screen height
+    void reset_touch_layout();
 
     // Cheats
     bool cheat_lives = false;

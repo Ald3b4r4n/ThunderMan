@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.8.0 - 2026-12-07
+
+New touch controls, touch that works in the menu, a redesigned launcher and an About page.
+
+- Touch in the menu (Android): a tap is a click, a vertical swipe scrolls the page or
+  list under the finger (with momentum), a sideways drag or a long press moves sliders
+  and the map. Fingers no longer go through SDL's mouse emulation, so nothing stays
+  pressed and lists scroll from anywhere.
+- New on-screen controls:
+  - Round D-pad with eight directions; the thumb slides between them without lifting.
+  - Six action buttons in a ring, each in its own colour: Y (12 o'clock), Z, C, B,
+    A, X. Several can be held at once, together with the D-pad.
+  - L and R above the two clusters, START in a strip under the picture, Menu in the
+    top-left corner, picture mode and fast forward in the top-right corner.
+  - Glass look with violet and blue lit rims and a press animation, drawn at any
+    resolution.
+- The picture sits between the controls and keeps its aspect ratio (4:3, square
+  pixels or stretch); no control covers it. The top-right button switches to a
+  full-screen picture with the controls on top. Display cutouts are avoided.
+- Settings > Touch controls: show or hide, hide while a controller is in use, picture
+  placement, size, opacity, lighting, height, vibration, a layout editor (drag each
+  control) and Restore default. Everything is saved for the next session.
+- The Menu button opens the menu over the game. Fingers are released when the app
+  goes to the background, the menu opens or a controller takes over.
+- Launcher redesign on Windows and Android: violet/blue glass theme, sidebar with
+  icons, status chips, disc and last-session cards, animated backdrop, lit Play button.
+- About page: version, source code and releases links, the developer and
+  AR Software Development.
+- New app icon on Android and on the Windows program (`ThunderMan.exe`).
+- Desktop development hooks: `TM_TOUCH_SIM` (the mouse plays a finger),
+  `TM_UI_EVENTS` (scripted fingers), `TM_TOUCH_LOG`, `TM_UI_EDIT_AT`, `TM_UI_WINDOW`,
+  `TM_SAFE_INSETS`.
+
 ## 0.7.0 - 2026-12-07
 
 Android version.

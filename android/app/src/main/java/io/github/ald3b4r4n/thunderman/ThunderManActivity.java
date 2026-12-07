@@ -3,11 +3,15 @@ package io.github.ald3b4r4n.thunderman;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.Settings;
 
 import org.libsdl.app.SDLActivity;
@@ -30,6 +34,31 @@ public class ThunderManActivity extends SDLActivity {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
         final Activity a = mSingleton;
         return a != null && a.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static Vibrator sVibrator;
+
+    // A short click for the touch controls (called on the SDL thread).
+    public static void hapticTick() {
+        try {
+            Vibrator v = sVibrator;
+            if (v == null) {
+                final Activity a = mSingleton;
+                if (a == null) return;
+                if (Build.VERSION.SDK_INT >= 31) {
+                    VibratorManager vm = (VibratorManager) a.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                    if (vm != null) v = vm.getDefaultVibrator();
+                } else {
+                    v = (Vibrator) a.getSystemService(Context.VIBRATOR_SERVICE);
+                }
+                if (v == null || !v.hasVibrator()) return;
+                sVibrator = v;
+            }
+            if (Build.VERSION.SDK_INT >= 29) v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+            else v.vibrate(VibrationEffect.createOneShot(15, VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception e) {
+            // no vibrator, or not allowed: stay quiet
+        }
     }
 
     public static void requestFileAccess() {

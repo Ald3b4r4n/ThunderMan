@@ -6,6 +6,7 @@
 #include "frontend/gpu_filters.h"
 #include "frontend/mapper.h"
 #include "frontend/touch.h"
+#include "frontend/touch_menu.h"
 #include <SDL3/SDL.h>
 #include <map>
 #include <mutex>
@@ -16,7 +17,7 @@ struct ImFont;
 
 namespace thunder {
 
-enum Page : int { PAGE_HOME, PAGE_STATES, PAGE_MAP, PAGE_CHEATS, PAGE_SAVES, PAGE_CONTROLS, PAGE_SETTINGS, PAGE_COUNT };
+enum Page : int { PAGE_HOME, PAGE_STATES, PAGE_MAP, PAGE_CHEATS, PAGE_SAVES, PAGE_CONTROLS, PAGE_SETTINGS, PAGE_ABOUT, PAGE_COUNT };
 
 struct App {
     App(Saturn& s, Options& opt) : s(s), opt(opt) {}
@@ -66,9 +67,17 @@ struct App {
     bool browser_open = false;  // Android: the built-in disc browser
     std::string browse_dir;
 
-    // Touch controls (Android)
-    TouchControls touch;
-    bool touch_visible() const { return cfg.touch_controls && (touch.used || !pad); }
+    // Touch (Android, or TM_TOUCH_SIM=1 on the desktop, where the mouse plays a finger)
+    bool touch_ui = false;      // fingers drive the menu and the on-screen controls
+    bool touch_sim = false;
+    TouchHud touch;             // on-screen controls while playing
+    TouchMenu touch_menu;       // finger -> menu (tap, swipe to scroll, drag)
+    bool touch_edit = false;    // the layout editor is open
+    bool touch_visible() const {
+        return touch_ui && cfg.touch_controls && (touch_edit || !cfg.touch_autohide || touch.used || !pad);
+    }
+    SDL_FRect safe{};           // window area clear of cutouts and rounded corners
+    void layout_touch();        // places the controls and the picture for this frame
 
     // Rebinding: action being captured, and for which device
     int capture_action = -1;

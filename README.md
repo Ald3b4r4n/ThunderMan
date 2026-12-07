@@ -117,10 +117,12 @@ F11 or Alt+Enter toggles fullscreen.
 2. Copy the game's `.cue` and `.bin` files to one folder of the phone's storage.
 3. Open ThunderMan, tap *Choose disc...*, allow access to files when asked (Android
    shows its "All files access" screen), then pick the `.cue` file.
-4. Play with the on-screen controls (D-pad, A B C, X Y Z, L R, Start; MENU and
-   fast forward at the top) or a Bluetooth/USB controller. The touch controls hide
-   while a controller is used and come back on a touch; size and opacity are on the
-   Controls page. The Back button opens the menu.
+4. Play with the on-screen controls or a Bluetooth/USB controller. The D-pad is on
+   the left, the six buttons (a ring: Y, Z, C, B, A, X) on the right, L and R above
+   them, START under the picture; Menu, picture mode and fast forward are in the top
+   corners. The touch controls hide while a controller is used and come back on a
+   touch. Size, opacity, lighting, height, vibration and a drag-and-drop layout
+   editor are in Settings > Touch controls. The Back button opens the menu.
 
 Settings, saves, save states and maps are kept in
 `Android/data/io.github.ald3b4r4n.thunderman/files` (removed if the app is

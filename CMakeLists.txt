@@ -116,7 +116,11 @@ if(ANDROID)
   set_target_properties(ThunderMan PROPERTIES OUTPUT_NAME main)
   target_link_libraries(ThunderMan PRIVATE android log)
 else()
-  add_executable(ThunderMan src/main.cpp)
+  if(WIN32)
+    add_executable(ThunderMan src/main.cpp src/frontend/res/thunderman.rc)  # icon
+  else()
+    add_executable(ThunderMan src/main.cpp)
+  endif()
 endif()
 target_link_libraries(ThunderMan PRIVATE tmcore)
 if(TM_WITH_SDL)
@@ -128,7 +132,7 @@ if(TM_WITH_SDL)
     src/frontend/gpu_filters.cpp
     src/frontend/mapper.cpp
     src/frontend/states.cpp
-    src/frontend/touch.cpp)
+    src/frontend/touch.cpp src/frontend/touch_menu.cpp)
   target_compile_definitions(ThunderMan PRIVATE TM_WITH_SDL=1)
   target_link_libraries(ThunderMan PRIVATE SDL3::SDL3-static imgui)
   if(MSVC)
