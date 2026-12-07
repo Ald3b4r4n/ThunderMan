@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.4 - 2026-12-07
+
+Calmer, steadier scrolling in the menu.
+
+- Touch (Android): a swipe moves the list exactly with the finger; a slow drag stops
+  where the finger lifts. Only a real flick keeps the list gliding, and the glide is
+  limited (under half a screen) and slows down smoothly. Its speed is measured over
+  the last tenth of a second of the swipe, so bursts of touch events no longer
+  throw the list from one end to the other. A tap on a gliding list stops it
+  without pressing what is under the finger.
+- Mouse wheel (Windows): every notch scrolls the same short distance, glided over
+  a few frames instead of ImGui's big jumps; fast turns add up to at most six
+  notches. The map keeps the wheel for its zoom.
+
 ## 0.8.3 - 2026-12-07
 
 Jump cheats fixed in levels played high up, and the Dream Forest background.

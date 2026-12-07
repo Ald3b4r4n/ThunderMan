@@ -57,6 +57,10 @@ std::vector<ScriptedFinger> parse_ui_events(const char* spec) {
             out.push_back({loop + n, SDL_EVENT_FINGER_UP, x1, y1, id});
             continue;
         }
+        if (kind == 'w') {  // mouse wheel: loop:w:x:y:notches (x, y as for fingers)
+            out.push_back({loop, SDL_EVENT_MOUSE_WHEEL, num(2), num(3), int(std::lround(num(4) * 100))});
+            continue;
+        }
         const Uint32 type = kind == 'd' ? SDL_EVENT_FINGER_DOWN : kind == 'm' ? SDL_EVENT_FINGER_MOTION
                           : kind == 'u' ? SDL_EVENT_FINGER_UP : kind == 'c' ? SDL_EVENT_FINGER_CANCELED : 0;
         if (type) out.push_back({loop, type, num(2), num(3), std::atoi(f[4].c_str())});
@@ -584,6 +588,7 @@ int run_sdl(Saturn& s, Options& opt) {
     int loop_no = 0;
     const bool perf = std::getenv("TM_UI_PERF") != nullptr;
     const std::vector<ScriptedFinger> scripted = parse_ui_events(std::getenv("TM_UI_EVENTS"));
+    const bool scroll_log = std::getenv("TM_SCROLL_LOG") != nullptr;  // menu scroll position, each loop
     const bool touch_log = std::getenv("TM_TOUCH_LOG") != nullptr;
     u16 logged_bits = 0;
     if (const char* ed = std::getenv("TM_UI_EDIT_AT"); ed && std::atoi(ed) == 0) { app.touch_edit = true; app.touch.edit_begin(app.cfg); }
@@ -596,6 +601,19 @@ int run_sdl(Saturn& s, Options& opt) {
     while (app.running) {
         for (const ScriptedFinger& sf : scripted) {
             if (sf.loop != loop_no) continue;
+            if (sf.type == SDL_EVENT_MOUSE_WHEEL) {
+                int ww = 0, wh = 0;
+                SDL_GetWindowSize(app.win, &ww, &wh);
+                SDL_WarpMouseInWindow(app.win, sf.x * ww, sf.y * wh);
+                SDL_Event we{};
+                we.type = SDL_EVENT_MOUSE_WHEEL;
+                we.wheel.windowID = SDL_GetWindowID(app.win);
+                we.wheel.y = sf.id / 100.0f;
+                we.wheel.mouse_x = sf.x * ww;
+                we.wheel.mouse_y = sf.y * wh;
+                SDL_PushEvent(&we);
+                continue;
+            }
             SDL_Event fe{};
             fe.type = sf.type;
             fe.tfinger.type = SDL_EventType(sf.type);
@@ -610,6 +628,11 @@ int run_sdl(Saturn& s, Options& opt) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (app.ui_capture_event(e)) continue;
+            // Mouse wheel over the menu: a fixed, glided step per notch instead of
+            // ImGui's big jumps. The map keeps the wheel for its zoom.
+            if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y != 0.0f && (app.menu_open || !app.booted || app.touch_edit) &&
+                app.page != PAGE_MAP && app.touch_menu.wheel(e.wheel.y, 48.0f * app.ui_scale))
+                continue;
             // Touch simulation: the mouse arrives as a finger, so keep it away from ImGui as a mouse
             const bool sim_mouse = app.touch_sim && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
                                                      e.type == SDL_EVENT_MOUSE_MOTION);
@@ -819,7 +842,8 @@ int run_sdl(Saturn& s, Options& opt) {
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
-        if (app.touch_ui) app.touch_menu.frame(ImGui::GetIO().DeltaTime);
+        app.touch_menu.frame(ImGui::GetIO().DeltaTime);  // finger and wheel scrolling
+        if (scroll_log) TouchMenu::log_scroll(loop_no);
         app.ui_frame();
         ImGui::Render();
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), app.ren);
