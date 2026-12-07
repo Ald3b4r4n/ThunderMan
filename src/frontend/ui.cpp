@@ -1743,7 +1743,9 @@ void level_map_view(App& app) {
     // Canvas
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const ImVec2 a = ImGui::GetCursorScreenPos();
-    const ImVec2 size(avail.x, std::max(avail.y - 8 * s, 60.0f));
+    // Leaves room for the space the page adds at its end, so nothing overflows
+    const float tail = 20 * s + ImGui::GetStyle().ItemSpacing.y * 2 + 8 * s;
+    const ImVec2 size(avail.x, std::max(avail.y - tail, 60.0f));
     ImGui::SetNextItemAllowOverlap();  // the zoom buttons sit on it
     ImGui::InvisibleButton("canvas", size);
     const ImVec2 after = ImGui::GetCursorScreenPos();
@@ -1978,6 +1980,10 @@ void world_map_view(App& app) {
 }
 
 void page_map(App& app) {
+    // The page itself never scrolls: its parts (the information above the map, the
+    // map, the world list) scroll on their own. ImGui would otherwise scroll it to
+    // show an item a finger just tapped, out of reach of the tabs.
+    ImGui::SetScrollY(0.0f);
     if (app.booted) {
         app.mapper.try_full(app.s);
         app.mapper.cages.scan(app.s.disc);
@@ -2000,7 +2006,8 @@ void page_map(App& app) {
     if (tab == 0) {
         level_map_view(app);
     } else {
-        ImGui::BeginChild("worlds", ImVec2(0, 0));
+        const float tail = 20 * app.ui_scale + ImGui::GetStyle().ItemSpacing.y * 2;
+        ImGui::BeginChild("worlds", ImVec2(0, std::max(ImGui::GetContentRegionAvail().y - tail, 60.0f)));
         world_map_view(app);
         if (!app.view_id.empty()) tab = 0;
         ImGui::EndChild();

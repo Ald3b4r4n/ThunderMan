@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.3 - 2026-12-07
+
+- Map page on a phone: the page could still end up scrolled under its title, with
+  the Level map / World map tabs and the Minimap switch out of reach (ImGui scrolled
+  it to show a tapped item, and a few pixels of the page did not fit). The page is
+  now pinned to the top and sized to fit; the information above the map, the map
+  and the world list scroll on their own.
+
 ## 1.3.2 - 2026-12-07
 
 Cages opened a moment ago.
