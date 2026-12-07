@@ -297,6 +297,8 @@ int main(int argc, char** argv) {
             sat->msh2.trace = [&](Sh2&, u32 pc, u16) { pc_hist[0][pc]++; };
             sat->ssh2.trace = [&](Sh2&, u32 pc, u16) { pc_hist[1][pc]++; };
         }
+        // From a save state, a frame count below the state's own frame counts from it.
+        if (first_frame > 0 && opt.headless_frames < first_frame) opt.headless_frames += first_frame;
         for (int f = first_frame; f < opt.headless_frames; f++) {
             cur_frame = f + 1;
             u16 pad = 0;
@@ -464,6 +466,16 @@ int main(int argc, char** argv) {
                 o.write(reinterpret_cast<const char*>(sat->vdp2.vram()), 0x80000);
             }
             std::fprintf(stderr, "\n");
+        }
+        if (const char* lp = std::getenv("TM_DUMP_LAYERS")) {  // research aid: NBG0-3 alone, as PPM files
+            std::vector<u32> px;
+            for (int n = 0; n < 4; n++) {
+                sat->vdp2.render_layer(n, px);
+                std::ofstream f(u8_to_path(std::string(lp) + std::to_string(n) + ".ppm"), std::ios::binary);
+                const int w = sat->vdp2.frame_w, h = sat->vdp2.frame_h;
+                f << "P6\n" << w << " " << h << "\n255\n";
+                for (u32 p : px) { char rgb[3] = {char(p & 0xFF), char((p >> 8) & 0xFF), char((p >> 16) & 0xFF)}; f.write(rgb, 3); }
+            }
         }
         if (!opt.dump_frame.empty() && dumps.empty()) write_ppm(*sat, frame_path(opt.dump_frame, int(sat->frame_count)));
         return 0;

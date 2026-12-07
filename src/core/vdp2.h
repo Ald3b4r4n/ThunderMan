@@ -67,7 +67,7 @@ private:
     std::vector<u8> vram_;
     std::vector<u8> cram_;
     u16 regs_[0x90]{};
-    bool warned_rbg_ = false, warned_vcs_ = false, warned_win_ = false;
+    bool warned_rbg_ = false, warned_win_ = false;
 };
 
 }  // namespace thunder

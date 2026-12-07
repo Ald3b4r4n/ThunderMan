@@ -43,9 +43,11 @@ struct Cheats {
     static constexpr u32 kRaySubState = 0x060A6D88;   // in the air: 3, 4, 5 = helicopter
     static constexpr u32 kHeliTimer = 0x060ACFCC;     // helicopter frames left (-1 = off)
     static constexpr s16 kHeliTime = 50;
-    // Rayman's sprite y when his head reaches the top of the level: jumps that
-    // the cheats make stronger stop there instead of leaving the level.
-    static constexpr s16 kRayTopY = 220;
+    // Top of the level for jumps and flights the cheats make stronger: y 0 is the
+    // top of the map, and a little above it (about -36) the game counts Rayman as
+    // gone and he loses a life. (0.6-0.8 used 220, which stopped every boosted
+    // jump in levels played high up, such as the Dream Forest.)
+    static constexpr s16 kRayTopY = 0;
     static constexpr s16 kAirJumpVy = -7;            // double jump take-off speed
     static constexpr u32 kHitPoints = 0x060A6D90;     // real hit points (the HUD copies them)
     // RAY_HIT: "add #-1,r1" that takes one hit point away; the cheat turns it into a nop

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.3 - 2026-12-07
+
+Jump cheats fixed in levels played high up, and the Dream Forest background.
+
+- Super jump, double jump and infinite helicopter: in levels where Rayman plays near
+  the top of the map (the Dream Forest, for one), every jump stopped dead as soon as
+  it started and the helicopter could not climb. The limit that keeps boosted jumps
+  inside the level was far too low; it is now the real top of the map, just short of
+  where the game counts Rayman as gone.
+- Picture: VDP2 vertical cell scroll is emulated (each 8-dot column of a background
+  scrolls up and down on its own). The Dream Forest builds its background parallax
+  with it; it showed hard vertical cuts with pieces of scenery out of place.
+
 ## 0.8.2 - 2026-12-07
 
 In-app updates on Android.

@@ -2,10 +2,9 @@
 //
 // Implemented: NBG0-3 cell and bitmap modes (all colour depths), 1/2-word pattern
 // names, 1x1 / 2x2 characters, plane/map layout, NBG0/1 fractional scroll and zoom,
-// horizontal line scroll, sprite layer (types 0-7 and 8-bit FB), priorities,
-// ratio/additive colour calculation, colour offset A/B, back screen.
-// Not yet: rotation backgrounds, windows, vertical cell scroll, line colour screen,
-// shadow, mosaic.
+// line scroll, vertical cell scroll, sprite layer (types 0-7 and 8-bit FB),
+// priorities, ratio/additive colour calculation, colour offset A/B, back screen.
+// Not yet: rotation backgrounds, windows, line colour screen, shadow, mosaic.
 #include "core/vdp2.h"
 #include "core/saturn.h"
 #include <algorithm>
@@ -110,7 +109,7 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
     const int mapofs = (reg(0x3C) >> (n * 4)) & 7;
 
     // Scroll / zoom (16.16 fixed point)
-    s64 sx, sy, zx = 0x10000, zy = 0x10000;
+    s64 sx, sy, zx = 0x10000, zy = 0x10000, sy_reg = 0;
     if (n < 2) {
         const u32 b = n == 0 ? 0x70 : 0x80;
         sx = (s64(reg(b + 0) & 0x7FF) << 16) | (reg(b + 2) & 0xFF00);
@@ -119,12 +118,16 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
         zy = (s64(reg(b + 0xC) & 7) << 16) | (reg(b + 0xE) & 0xFF00);
         if (zx == 0) zx = 0x10000;
         if (zy == 0) zy = 0x10000;
+        sy_reg = sy;
     } else {
         sx = s64(reg(n == 2 ? 0x90 : 0x94) & 0x7FF) << 16;
         sy = s64(reg(n == 2 ? 0x92 : 0x96) & 0x7FF) << 16;
     }
 
     // Line scroll (NBG0/NBG1)
+    bool vcs = false;
+    u32 vcs_addr = 0, vcs_stride = 4;
+    s64 vcs_sub = 0;
     if (n < 2) {
         const u16 scr = u16(reg(0x9A) >> (n * 8));
         if (scr & 0x0E) {
@@ -138,20 +141,49 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
             // fraction in bits 15-8, so it is already 16.16.
             if (scr & 0x08) { u32 v = load_be32(&vram_[a & 0x7FFFC]); zx = v & 0x7FF00; if (!zx) zx = 0x10000; }
         }
-        if ((scr & 0x01) && !warned_vcs_) { warned_vcs_ = true; TM_LOG(Vdp2, "vertical cell scroll used (not emulated)"); }
+        // Vertical cell scroll: each column of 8 dots has its own vertical scroll
+        // value, in place of the screen's (with vertical line scroll on, added to
+        // the line's). One 32-bit entry per column, from the left edge of the
+        // screen; with NBG0 and NBG1 both using it, their entries alternate.
+        if (scr & 0x01) {
+            vcs = true;
+            const bool both = (reg(0x9A) & 0x0101) == 0x0101;
+            vcs_stride = both ? 8 : 4;
+            vcs_addr = (((u32(reg(0x9C)) & 7) << 16) | reg(0x9E)) << 1;
+            if (both && n == 1) vcs_addr += 4;
+            vcs_sub = (scr & 0x04) ? 0 : sy_reg;
+        }
     }
 
-    const s64 fy = sy + s64(y) * zy;
-    const int py_full = int(fy >> 16);
+    const s64 fy_line = sy + s64(y) * zy;
+    const int col0 = int(sx >> 16) >> 3;  // the layer's cell column at the left edge
+    // Vertical position for the column of the cell under layer x position `lx`.
+    // The hardware uses each entry one cell late: the first two columns take the
+    // first entry (Rayman's Dream Forest puts the seams of its column parallax there).
+    auto vcs_y = [&](int lx) -> s64 {
+        const int col = std::clamp((lx >> 3) - col0 - 1, 0, 127);
+        const u32 v = load_be32(&vram_[(vcs_addr + u32(col) * vcs_stride) & 0x7FFFC]);
+        return fy_line - vcs_sub + (s64(s32(v << 5) >> 5) & ~0xFFLL);
+    };
+    int cur_col = -1;
+    const s64 fy = vcs ? vcs_y(int(sx >> 16)) : fy_line;
+    int py_full = int(fy >> 16);
 
     if (bmen) {
         const int bw = (bmsz & 2) ? 1024 : 512, bh = (bmsz & 1) ? 512 : 256;
         const u32 base = u32(mapofs) * 0x20000;
         const u16 bmpna = reg(0x2C);
         const u32 pal = u32((n == 0 ? bmpna : bmpna >> 8) & 7) << 8;
-        const int by = py_full & (bh - 1);
+        int by = py_full & (bh - 1);
         s64 fx = sx;
         for (int x = 0; x < W; x++, fx += zx) {
+            if (vcs) {
+                const int lx = int(fx >> 16), col = lx >> 3;
+                if (col != cur_col) {
+                    cur_col = col;
+                    by = int(vcs_y(lx) >> 16) & (bh - 1);
+                }
+            }
             const int bx = int(fx >> 16) & (bw - 1);
             u32 rgb;
             bool opaque;
@@ -213,18 +245,31 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
     const int psh = chsz ? 4 : 3;
     const int pw_sh = plane_w == 1024 ? 10 : 9, ph_sh = plane_h == 1024 ? 10 : 9;
     const int pages_per_row_sh = pw_sh - 9;  // pages across a plane: 1 or 2
-    const int py = py_full & (map_h - 1);
-    const int pidx_y = (py >> ph_sh) * 2;
-    const int ly = py & (plane_h - 1);
-    const int oy = ly & 511;
-    const u32 page_row = u32(ly >> 9) << pages_per_row_sh;
-    const u32 pn_row = u32((oy >> psh) * ppr);
+    int pidx_y = 0, oy = 0;
+    u32 page_row = 0, pn_row = 0;
+    auto set_row = [&](int pyf) {
+        const int py = pyf & (map_h - 1);
+        pidx_y = (py >> ph_sh) * 2;
+        const int ly = py & (plane_h - 1);
+        oy = ly & 511;
+        page_row = u32(ly >> 9) << pages_per_row_sh;
+        pn_row = u32((oy >> psh) * ppr);
+    };
+    set_row(py_full);
     s64 fx = sx;
     // Cache the last pattern to avoid re-decoding for each pixel
     u32 last_pn_addr = 0xFFFFFFFF;
     u32 charnum = 0, palette = 0;
     bool hf = false, vf = false;
     for (int x = 0; x < W; x++, fx += zx) {
+        if (vcs) {
+            const int lx = int(fx >> 16), col = lx >> 3;
+            if (col != cur_col) {
+                cur_col = col;
+                set_row(int(vcs_y(lx) >> 16));
+                last_pn_addr = 0xFFFFFFFF;
+            }
+        }
         const int px = int(fx >> 16) & (map_w - 1);
         const int pidx = pidx_y + (px >> pw_sh);
         const u32 plane_num = ((u32(mapofs) << 6) | planes[pidx]) & plane_mask;
