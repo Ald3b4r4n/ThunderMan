@@ -49,6 +49,7 @@ struct Saturn {
     std::string game_id;
 
     static constexpr int kLinesPerFrame = 263;
+    static constexpr double kFrameHz = 59.94;  // NTSC field rate; the frontend paces at this
     static constexpr int kCyclesPerLine = 1820;  // ~28.6 MHz / (60 * 263)
 };
 

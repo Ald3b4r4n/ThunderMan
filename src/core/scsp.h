@@ -5,7 +5,8 @@
 // 32-slot PCM synthesis (8/16-bit, loop modes, pitch, ADSR envelope, total level,
 // FM modulation through the sound stack, pitch/amplitude LFO, noise), direct
 // output with pan and master volume, and the CD-DA (EXTS) mix.
-// Not yet: the effect DSP (reverb/echo), MIDI.
+// Effect DSP: 128-step microprogram with TEMP/MEMS/MIXS/EFREG and a ring buffer in
+// sound RAM (reverb, echo). Not emulated: MIDI.
 #pragma once
 #include "core/common.h"
 #include <deque>
@@ -46,6 +47,8 @@ public:
 
     u64 m68k_cycles = 0;
     u64 samples_generated = 0;
+    u64 cdda_frames = 0, cdda_underruns = 0;
+    int dsp_program_steps() const { return dsp_.last_step + 1; }
 
 private:
     enum EgState : u8 { EG_ATTACK, EG_DECAY1, EG_DECAY2, EG_RELEASE, EG_OFF };
@@ -74,6 +77,21 @@ private:
     s32 eg_rate(int slot, int rate) const;
     void slot_step(int i, s32& out_l, s32& out_r);
     s16 read_sample(int i, s32 pos) const;
+    void dsp_run();
+    void dsp_find_last_step();
+    s32 efsdl_gain(int slot, bool left) const;
+
+    struct Dsp {
+        s32 temp[128]{};   // 24-bit work registers
+        s32 mems[32]{};    // 24-bit memory input registers
+        s32 mixs[16]{};    // 20-bit slot send accumulators
+        s32 efreg[16]{};   // 16-bit effect outputs
+        s32 exts[2]{};     // 16-bit external inputs (CD-DA)
+        s32 acc = 0, frc_reg = 0, y_reg = 0, adrs_reg = 0, memval = 0;
+        u32 dec = 0;
+        int last_step = -1;
+        bool dirty = true;
+    } dsp_;
 
     Saturn& s_;
     std::vector<u8> ram_;
@@ -89,6 +107,7 @@ private:
     bool cpu_on_ = false;
     s32 cycle_debt_ = 0;
     u32 sample_counter_ = 0;
+    bool cd_primed_ = false;  // CD-DA buffered far enough ahead to play without gaps
     std::vector<s16> line_buf_;
     std::mutex out_mtx_;
     std::deque<s16> out_;

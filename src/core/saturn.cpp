@@ -57,7 +57,7 @@ void Saturn::start_slave() {
 
 void Saturn::run_frame() {
     const int vis_h = vdp2.height();
-    const double line_seconds = 1.0 / (60.0 * kLinesPerFrame);
+    const double line_seconds = 1.0 / (kFrameHz * kLinesPerFrame);
     for (int line = 0; line < kLinesPerFrame; line++) {
         vdp2.line = line;
         vdp2.hblank = false;

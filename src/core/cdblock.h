@@ -36,6 +36,7 @@ public:
 
     // Pulls CD-DA samples (interleaved stereo s16). Returns the number of frames written.
     size_t pull_cdda(s16* out, size_t frames);
+    size_t cdda_queued() { std::lock_guard<std::mutex> lk(audio_mtx_); return cdda_.size() / 2; }
 
     double speed_multiplier = 1.0;  // 1.0 = real 2x drive; higher = faster loading
 

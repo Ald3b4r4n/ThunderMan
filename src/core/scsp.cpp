@@ -86,6 +86,8 @@ void Scsp::reset() {
     main_irq_line_ = false;
     cpu_on_ = false;
     cycle_debt_ = 0;
+    cd_primed_ = false;
+    dsp_ = Dsp{};
     for (int t = 0; t < 3; t++) timer_count_[t] = timer_pre_[t] = 0;
     std::lock_guard<std::mutex> lk(out_mtx_);
     out_.clear();
@@ -211,6 +213,7 @@ void Scsp::reg_write16(u32 off, u16 v) {
         set_creg(off, v);
         return;
     }
+    if (off >= 0x800 && off < 0xC00) dsp_.dirty = true;
     switch (off) {
     case 0x416:
         set_creg(off, v);
@@ -412,6 +415,11 @@ void Scsp::slot_step(int i, s32& out_l, s32& out_r) {
     if (!(w6 & 0x200)) stack_[stack_index] = s16(std::clamp(out, -32768, 32767));
     sl.last_out = s16(std::clamp(out, -32768, 32767));
 
+    // Effect send: ISEL picks the MIXS input, IMXL its level (7 = 0 dB)
+    const u16 w10 = sreg(i, 10);
+    const int imxl = w10 & 7;
+    if (imxl) dsp_.mixs[(w10 >> 3) & 0xF] += (out << 4) >> (7 - imxl);
+
     // Direct output with pan
     const int disdl = (w11 >> 13) & 7;
     if (!disdl) return;
@@ -428,9 +436,34 @@ void Scsp::slot_step(int i, s32& out_l, s32& out_r) {
     out_r += r;
 }
 
+// Effect send level of `slot` (EFSDL, 7 = 0 dB) with EFPAN, as 1.12 fixed point.
+s32 Scsp::efsdl_gain(int slot, bool left) const {
+    const u16 w11 = sreg(slot, 11);
+    const int efsdl = (w11 >> 5) & 7;
+    if (!efsdl) return 0;
+    s32 g = 4096 >> (7 - efsdl);
+    const int efpan = w11 & 0x1F, pa = efpan & 0xF;
+    if (pa && ((efpan & 0x10) ? left : !left)) g = pa == 0xF ? 0 : (g * tables().vol[pa * 32]) >> 12;
+    return g;
+}
+
 void Scsp::run_samples(int samples) {
     if (samples <= 0) return;
     line_buf_.assign(size_t(samples) * 2, 0);
+
+    // CD-DA feeds EXTS0/1. Sectors arrive 588 frames at a time at 75 Hz; keep two
+    // sectors queued before consuming so sector boundaries never leave a gap.
+    static s16 cd[4096];
+    const size_t queued = s_.cd.cdda_queued();
+    if (!cd_primed_ && queued >= 588 * 2) cd_primed_ = true;
+    if (cd_primed_ && queued == 0) cd_primed_ = false;
+    const size_t got = cd_primed_ ? s_.cd.pull_cdda(cd, size_t(samples)) : 0;
+    if (cd_primed_ && got < size_t(samples)) cdda_underruns++;
+    cdda_frames += got;
+
+    s32 eg_l[18], eg_r[18];
+    for (int k = 0; k < 18; k++) { eg_l[k] = efsdl_gain(k, true); eg_r[k] = efsdl_gain(k, false); }
+
     for (int n = 0; n < samples; n++) {
         if (cpu_on_) {
             cycle_debt_ += kCyclesPerSample;
@@ -450,6 +483,20 @@ void Scsp::run_samples(int samples) {
         for (int i = 0; i < 32; i++) slot_step(i, l, r);
         stack_pos_ = (stack_pos_ + 32) & 63;
 
+        dsp_.exts[0] = size_t(n) < got ? cd[n * 2] : 0;
+        dsp_.exts[1] = size_t(n) < got ? cd[n * 2 + 1] : 0;
+        dsp_run();
+        for (int k = 0; k < 16; k++) {
+            if (!dsp_.efreg[k]) continue;
+            l += (dsp_.efreg[k] * eg_l[k]) >> 12;
+            r += (dsp_.efreg[k] * eg_r[k]) >> 12;
+        }
+        // EXTS also reach the output directly through slots 16/17's effect levels.
+        l += (dsp_.exts[0] * eg_l[16]) >> 12;
+        r += (dsp_.exts[0] * eg_r[16]) >> 12;
+        l += (dsp_.exts[1] * eg_l[17]) >> 12;
+        r += (dsp_.exts[1] * eg_r[17]) >> 12;
+
         const int mvol = creg(0x400) & 0xF;
         if (mvol == 0) { l = r = 0; }
         else if (mvol < 15) {
@@ -462,31 +509,132 @@ void Scsp::run_samples(int samples) {
         samples_generated++;
     }
 
-    // CD-DA arrives on EXTS0/1 and is mixed with the effect send levels of slots 16/17.
-    static s16 cd[4096];
-    const size_t got = s_.cd.pull_cdda(cd, size_t(samples));
-    auto exts_gain = [&](int slot, bool left) {
-        const u16 w11 = sreg(slot, 11);
-        const int efsdl = (w11 >> 5) & 7;
-        if (!efsdl) return 0;
-        s32 g = 4096 >> (7 - efsdl);
-        const int efpan = w11 & 0x1F, pa = efpan & 0xF;
-        if (pa && ((efpan & 0x10) ? left : !left)) g = pa == 0xF ? 0 : (g * tables().vol[pa * 32]) >> 12;
-        return int(g);
-    };
-    const int gl0 = exts_gain(16, true), gr0 = exts_gain(16, false);
-    const int gl1 = exts_gain(17, true), gr1 = exts_gain(17, false);
-    for (size_t n = 0; n < got; n++) {
-        const s32 cl = cd[n * 2], cr = cd[n * 2 + 1];
-        s32 l = line_buf_[n * 2] + ((cl * gl0) >> 12) + ((cr * gl1) >> 12);
-        s32 r = line_buf_[n * 2 + 1] + ((cl * gr0) >> 12) + ((cr * gr1) >> 12);
-        line_buf_[n * 2] = s16(std::clamp(l, -32768, 32767));
-        line_buf_[n * 2 + 1] = s16(std::clamp(r, -32768, 32767));
-    }
-
     std::lock_guard<std::mutex> lk(out_mtx_);
     if (out_.size() < size_t(kSampleRate) * 2)
         out_.insert(out_.end(), line_buf_.begin(), line_buf_.end());
+}
+
+// ---------------------------------------------------------------------------------
+// Effect DSP
+namespace {
+inline s32 sx24(s32 v) { return s32(u32(v) << 8) >> 8; }
+inline s32 sx26(s32 v) { return s32(u32(v) << 6) >> 6; }
+inline s32 sx13(s32 v) { return s32(u32(v) << 19) >> 19; }
+
+// 24-bit value -> 16-bit DSP float: sign, 4-bit exponent, 11-bit mantissa.
+u16 dsp_pack(s32 v) {
+    const u32 sign = (u32(v) >> 23) & 1;
+    u32 t = (u32(v) ^ (u32(v) << 1)) & 0xFFFFFF;
+    int e = 0;
+    while (!(t & 0x800000) && e < 12) { e++; t <<= 1; }
+    u32 m = e < 12 ? ((u32(v) << e) & 0x3FFFFF) : (u32(v) << 11);
+    m = (m >> 11) & 0x7FF;
+    return u16((sign << 15) | (u32(e) << 11) | m);
+}
+
+s32 dsp_unpack(u16 v) {
+    const u32 sign = (v >> 15) & 1;
+    int e = (v >> 11) & 0xF;
+    u32 u = u32(v & 0x7FF) << 11;
+    if (e > 11) { e = 11; u |= sign << 22; }
+    else u |= (sign ^ 1) << 22;
+    u |= sign << 23;
+    return sx24(s32(u)) >> e;
+}
+}  // namespace
+
+void Scsp::dsp_find_last_step() {
+    dsp_.last_step = -1;
+    for (int st = 127; st >= 0; st--) {
+        const u8* p = &regs_[0x800 + st * 8];
+        if (load_be32(p) | load_be32(p + 4)) { dsp_.last_step = st; break; }
+    }
+    dsp_.dirty = false;
+}
+
+void Scsp::dsp_run() {
+    Dsp& d = dsp_;
+    if (d.dirty) dsp_find_last_step();
+    for (auto& e : d.efreg) e = 0;
+    if (d.last_step < 0) {
+        for (auto& m : d.mixs) m = 0;
+        return;
+    }
+    const u16 r402 = creg(0x402);
+    const u32 rbl = 0x2000u << ((r402 >> 7) & 3);  // ring buffer length, words
+    const u32 rbp = u32(r402 & 0x7F) << 12;        // ring buffer base, words
+
+    for (int st = 0; st <= d.last_step; st++) {
+        const u8* ip = &regs_[0x800 + st * 8];
+        const u16 i0 = load_be16(ip), i1 = load_be16(ip + 2), i2 = load_be16(ip + 4), i3 = load_be16(ip + 6);
+        const u32 tra = (i0 >> 8) & 0x7F, twa = i0 & 0x7F;
+        const bool twt = (i0 >> 7) & 1;
+        const bool xsel = (i1 >> 15) & 1, iwt = (i1 >> 5) & 1;
+        const int ysel = (i1 >> 13) & 3, ira = (i1 >> 6) & 0x3F, iwa = i1 & 0x1F;
+        const bool table = (i2 >> 15) & 1, mwt = (i2 >> 14) & 1, mrd = (i2 >> 13) & 1, ewt = (i2 >> 12) & 1;
+        const int ewa = (i2 >> 8) & 0xF, shift = (i2 >> 4) & 3;
+        const bool adrl = (i2 >> 7) & 1, frcl = (i2 >> 6) & 1, yrl = (i2 >> 3) & 1;
+        const bool negb = (i2 >> 2) & 1, zero = (i2 >> 1) & 1, bsel = i2 & 1;
+        const bool nofl = (i3 >> 15) & 1, adreb = (i3 >> 1) & 1, nxadr = i3 & 1;
+        const int coef = (i3 >> 9) & 0x3F, masa = (i3 >> 2) & 0x1F;
+
+        s32 inputs;
+        if (ira <= 0x1F) inputs = d.mems[ira];
+        else if (ira <= 0x2F) inputs = d.mixs[ira - 0x20] << 4;
+        else if (ira <= 0x31) inputs = d.exts[ira - 0x30] << 8;
+        else inputs = 0;
+        inputs = sx24(inputs);
+
+        if (iwt) d.mems[iwa] = d.memval;
+
+        s32 b = 0;
+        if (!zero) {
+            b = bsel ? d.acc : sx24(d.temp[(tra + d.dec) & 0x7F]);
+            if (negb) b = -b;
+        }
+        const s32 x = xsel ? inputs : sx24(d.temp[(tra + d.dec) & 0x7F]);
+        s32 y;
+        switch (ysel) {
+        case 0: y = d.frc_reg; break;
+        case 1: y = s16(load_be16(&regs_[0x700 + coef * 2])) >> 3; break;
+        case 2: y = (d.y_reg >> 11) & 0x1FFF; break;
+        default: y = (d.y_reg >> 4) & 0x0FFF; break;
+        }
+        y = sx13(y);
+        if (yrl) d.y_reg = inputs & 0xFFFFFF;
+
+        s32 shifted;
+        switch (shift) {
+        case 0: shifted = std::clamp(d.acc, -0x800000, 0x7FFFFF); break;
+        case 1: shifted = std::clamp(d.acc * 2, -0x800000, 0x7FFFFF); break;
+        case 2: shifted = sx24(d.acc * 2); break;
+        default: shifted = sx24(d.acc); break;
+        }
+
+        d.acc = sx26(s32((s64(x) * y) >> 12) + b);
+
+        if (twt) d.temp[(twa + d.dec) & 0x7F] = shifted;
+        if (frcl) d.frc_reg = shift == 3 ? (shifted & 0xFFF) : ((shifted >> 11) & 0x1FFF);
+
+        if ((mrd || mwt) && (st & 1)) {
+            u32 addr = load_be16(&regs_[0x780 + masa * 2]);
+            if (adreb) addr += u32(d.adrs_reg) & 0xFFF;
+            if (nxadr) addr++;
+            if (!table) addr += d.dec;
+            addr &= table ? 0xFFFFu : (rbl - 1);
+            u8* p = &ram_[((addr + rbp) * 2) & 0x7FFFE];
+            if (mrd) d.memval = nofl ? sx24(s32(u32(load_be16(p)) << 8)) : dsp_unpack(load_be16(p));
+            if (mwt) store_be16(p, nofl ? u16(shifted >> 8) : dsp_pack(shifted));
+        }
+        if (adrl) d.adrs_reg = shift == 3 ? ((shifted >> 12) & 0xFFF) : (inputs >> 16);
+        if (ewt) d.efreg[ewa] += shifted >> 8;
+    }
+    d.dec--;
+    for (auto& m : d.mixs) m = 0;
+    for (int k = 0; k < 16; k++) {
+        d.efreg[k] = std::clamp(d.efreg[k], -32768, 32767);
+        store_be16(&regs_[0xEC0 + k * 2], u16(d.efreg[k]));
+    }
 }
 
 size_t Scsp::pull_audio(s16* out, size_t frames) {

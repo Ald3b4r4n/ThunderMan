@@ -25,12 +25,13 @@ high-level replacement for the BIOS. No BIOS image is needed.
 | SMPC: commands, INTBACK pad reading, RTC | done |
 | VDP1: sprites, distorted quads, polygons, lines, colour calculation | done (software) |
 | VDP2: NBG0-3 cell/bitmap, scroll/zoom, line scroll, priorities, colour calc/offset | done (software) |
-| 68EC000 sound CPU (Musashi) + SCSP synthesis, CD-DA mix | done (effect DSP not yet) |
+| 68EC000 sound CPU (Musashi) + SCSP synthesis, effect DSP, CD-DA mix | done |
 | VDP2 rotation layers, windows | planned |
 | Enhancements: widescreen, high-resolution rendering, input remapping UI | planned |
 
-Current boot progress: the game initialises, starts its sound driver, loads its data
-from the disc and renders its start-up screens. Gameplay has not been verified yet.
+Current progress: the game boots, plays its menus and the world map, and runs the
+first level with music, sound and graphics. Only the opening of the game has been
+tested so far.
 
 ## Usage
 

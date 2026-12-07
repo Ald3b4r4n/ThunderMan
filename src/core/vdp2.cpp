@@ -134,7 +134,9 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
             u32 a = base + u32((y >> interval) * per * 4);
             if (scr & 0x02) { u32 v = load_be32(&vram_[a & 0x7FFFC]); sx += s64(s32(v << 5) >> 5) & ~0xFFLL; a += 4; }
             if (scr & 0x04) { u32 v = load_be32(&vram_[a & 0x7FFFC]); sy = (s64(s32(v << 5) >> 5) & ~0xFFLL) - s64(y) * zy; a += 4; }
-            if (scr & 0x08) { u32 v = load_be32(&vram_[a & 0x7FFFC]); zx = (v >> 8) & 0x7FF00; if (!zx) zx = 0x10000; }
+            // Line zoom uses the same layout as ZMXIN/ZMXDN: integer in bits 18-16,
+            // fraction in bits 15-8, so it is already 16.16.
+            if (scr & 0x08) { u32 v = load_be32(&vram_[a & 0x7FFFC]); zx = v & 0x7FF00; if (!zx) zx = 0x10000; }
         }
         if ((scr & 0x01) && !warned_vcs_) { warned_vcs_ = true; TM_LOG(Vdp2, "vertical cell scroll used (not emulated)"); }
     }

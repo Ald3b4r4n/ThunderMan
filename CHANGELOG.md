@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0 - 2026-12-06
+
+Accuracy fixes for the graphics and sound problems seen in the first levels.
+
+- VDP2: per-line zoom from the line-scroll table was read 256x too small, so layers
+  using line scroll (the in-level far background) stretched one or two source pixels
+  across each line. This caused the horizontal streaks and the vertical seam in the
+  background. Per-line zoom now uses the correct 16.16 layout.
+- Audio clock: the core now generates sound on the same 59.94 Hz clock the window is
+  paced to. Before, it produced about 44,056 samples per second for a 44,100 Hz device,
+  which slowly underran and crackled.
+- CD-DA: two sectors are buffered before playback starts, so the 75 Hz sector
+  boundaries no longer leave gaps (about 3 underruns in 90 s of play, all at track
+  ends, versus continuous gaps before).
+- SDL audio: the playback rate is adjusted by up to 0.5% to keep about four frames
+  queued, instead of dropping audio when the queue grew.
+- SCSP effect DSP: 128-step microprogram, TEMP/MEMS/MIXS/EFREG, ring buffer in sound
+  RAM with the DSP float format, slot effect sends (ISEL/IMXL) and effect outputs
+  (EFSDL/EFPAN). CD-DA now enters through the DSP's EXTS inputs every sample.
+  Rayman did not load a DSP program in the parts tested, so this is in place for
+  later use and did not change the output there.
+- Headless tools: `--input` (scripted pad presses by frame), `--dump-at` (dump several
+  frames), `--dump-audio` (record the sound output to WAV), and SCSP statistics.
+
 ## 0.2.0 - 2026-12-06
 
 Sound hardware, and the game now gets through start-up and draws its first screens.

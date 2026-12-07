@@ -1,4 +1,5 @@
 // ThunderMan - SDL3 frontend: window, input, audio, pacing
+#include <algorithm>
 #include "core/saturn.h"
 #include "frontend/frontend.h"
 #include <SDL3/SDL.h>
@@ -132,14 +133,19 @@ int run_sdl(Saturn& s, Options& opt) {
             break;
         }
 
-        // SCSP output (sound CPU + CD-DA mix). Drop audio while the device
-        // queue is already long (fast-forward) instead of drifting behind.
+        // SCSP output (sound CPU + CD-DA mix). The emulator and the sound card
+        // run on different clocks, so nudge the playback rate (+-0.5%) to keep
+        // about four frames of audio queued: no drops, no underruns.
         if (audio) {
+            constexpr int kTarget = 4 * 736 * 4;  // bytes
             size_t n;
             while ((n = s.scsp.pull_audio(abuf, 2048)) != 0) {
-                if (SDL_GetAudioStreamQueued(audio) < 44100 * 4 / 8)
+                if (!fast || SDL_GetAudioStreamQueued(audio) < kTarget * 2)
                     SDL_PutAudioStreamData(audio, abuf, int(n * 4));
             }
+            const int q = SDL_GetAudioStreamQueued(audio);
+            const float err = float(q - kTarget) / float(kTarget);
+            SDL_SetAudioStreamFrequencyRatio(audio, 1.0f + std::clamp(err, -1.0f, 1.0f) * 0.005f);
         } else {
             while (s.scsp.pull_audio(abuf, 2048)) {}
         }
