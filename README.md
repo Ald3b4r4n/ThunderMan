@@ -55,7 +55,7 @@ Menu pages:
 |---|---|
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete |
-| Map | The whole map of the level being played (zoom, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians and exit signs, and the world map with every map drawn so far and the cages of each level |
+| Map | The whole map of the level being played (zoom with the wheel, the triggers or the + and - buttons, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians and exit signs, and the world map with every map drawn so far and the cages of each level |
 | Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |

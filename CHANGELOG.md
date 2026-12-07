@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.1 - 2026-12-07
+
+The map page on a phone.
+
+- The map page no longer gets stuck half scrolled on a phone, with its tabs out of
+  reach: the information above the map (title, cages, landmarks) now scrolls on its
+  own when it does not fit, and the map always keeps the rest of the page.
+- Zoom buttons on the map (-, +, Fit) and a Rayman button that centres the map on
+  him: a touch screen had no way to zoom.
+- A Minimap switch next to the Level map / World map tabs.
+- The "not drawn yet" tooltip of a cage chip no longer stays on screen after a tap.
+
 ## 1.3.0 - 2026-12-07
 
 Landmarks on the maps, and the minimap on a key.

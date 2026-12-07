@@ -1678,7 +1678,9 @@ void cage_panel(App& app, const LevelMap& m) {
             app.map_focus_x = c.x;
             app.map_focus_y = c.y;
         }
-        const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        // Focus counts only for controller navigation: a tap also focuses, and the
+        // tooltip would then stay on screen after the finger is gone.
+        const bool hov = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && GImGui->NavCursorVisible);
         if (hov && !drawn) ImGui::SetTooltip("This map has not been drawn yet: it is drawn whole the first time you enter it.");
         dl->AddRectFilled(a, ImVec2(a.x + chip.x, a.y + chip.y), hov && drawn ? kPanelHi : kPanel, chip.y * 0.5f);
         draw_cage_icon(dl, ImVec2(a.x + 13 * s, a.y + chip.y * 0.5f), 7 * s, c.open, drawn ? 1.0f : 0.5f);
@@ -1710,8 +1712,13 @@ void level_map_view(App& app) {
         app.map_tex_version = m.version;
     }
 
-    // Header
+    // Header. It scrolls on its own (finger swipe or wheel) when it is taller than
+    // two fifths of the page: on a phone the cage chips alone can fill the screen,
+    // and the map below keeps the rest of the page either way.
     const bool whole = !m.id.empty() && app.mapper.is_full(m.id);
+    const float info_max = std::max(ImGui::GetContentRegionAvail().y * 0.4f, 60 * s);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, info_max));
+    ImGui::BeginChild("mapinfo", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
     ImGui::PushFont(app.font_bold, 18.0f);
     ImGui::TextUnformatted(m.id.empty() ? "Not in a level" : Mapper::level_title(m.id).c_str());
     ImGui::PopFont();
@@ -1721,19 +1728,24 @@ void level_map_view(App& app) {
     }
     if (m.empty()) {
         muted("%s", live ? "The whole map appears a few seconds after a level starts." : "This map has not been drawn yet.");
-        return;
+    } else {
+        const char* how = app.touch_ui ? "drag to move, + and - to zoom" : "mouse wheel, triggers or + - zoom, drag or right stick moves";
+        if (whole) muted("Whole map, %d x %d pixels  ·  %s", m.x1, m.y1, how);
+        else muted("Explored area %d x %d pixels (drawn by an older version: the whole map replaces it next time you enter "
+                   "this level)", m.x1, m.y1);
+        cage_panel(app, m);
+        if (whole) marks_legend(app, m);
     }
-    if (whole) muted("Whole map, %d x %d pixels  ·  mouse wheel or triggers zoom, drag or right stick moves", m.x1, m.y1);
-    else muted("Explored area %d x %d pixels (drawn by an older version: the whole map replaces it next time you enter "
-               "this level)", m.x1, m.y1);
-    cage_panel(app, m);
-    if (whole) marks_legend(app, m);
+    ImGui::EndChild();
+    if (m.empty()) return;
 
     // Canvas
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const ImVec2 a = ImGui::GetCursorScreenPos();
-    const ImVec2 size(avail.x, std::max(avail.y - 8 * s, 100.0f));
+    const ImVec2 size(avail.x, std::max(avail.y - 8 * s, 60.0f));
+    ImGui::SetNextItemAllowOverlap();  // the zoom buttons sit on it
     ImGui::InvisibleButton("canvas", size);
+    const ImVec2 after = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(a, ImVec2(a.x + size.x, a.y + size.y), rgba(8, 10, 20), 8 * s);
     if (!app.map_tex) return;
@@ -1813,6 +1825,45 @@ void level_map_view(App& app) {
         dl->AddCircle(rp, 5 * s, rgba(26, 22, 8), 0, 2 * s);
     }
     dl->PopClipRect();
+
+    // Buttons in the top right corner of the map: zoom in and out (about the middle),
+    // the whole map, and Rayman. They are what a touch screen has for zooming.
+    {
+        const float bs = std::max(ImGui::GetFrameHeight() * 1.15f, 34 * s), gap = 6 * s;
+        const bool show_ray = live && whole && app.mapper.in_level && app.mapper.cam_valid;
+        const int n = show_ray ? 4 : 3;
+        const float wfit = bs * 1.6f, wray = bs * 2.3f;
+        float total = bs * 2 + wfit + gap * 2 + (show_ray ? wray + gap : 0);
+        ImVec2 p(a.x + size.x - total - 8 * s, a.y + 8 * s);
+        auto zoom_by = [&](float k) {
+            const float old = app.map_zoom;
+            app.map_zoom = std::clamp(old * k, fit * 0.5f, 8.0f);
+            app.map_pan_x *= app.map_zoom / old;
+            app.map_pan_y *= app.map_zoom / old;
+        };
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * s);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.07f, 0.18f, 0.88f));
+        for (int i = 0; i < n; i++) {
+            ImGui::SetCursorScreenPos(p);
+            const float w = i < 2 ? bs : i == 2 ? wfit : wray;
+            const char* label = i == 0 ? "-##mz" : i == 1 ? "+##mz" : i == 2 ? "Fit##mz" : "Rayman##mz";
+            if (ImGui::Button(label, ImVec2(w, bs))) {
+                if (i == 0) zoom_by(0.8f);
+                else if (i == 1) zoom_by(1.25f);
+                else if (i == 2) { app.map_zoom = fit; app.map_pan_x = app.map_pan_y = 0; }
+                else {
+                    app.map_focus = true;
+                    app.map_focus_x = app.mapper.ray_x;
+                    app.map_focus_y = app.mapper.ray_y;
+                }
+            }
+            p.x += w + gap;
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        ImGui::SetCursorScreenPos(after);
+        ImGui::Dummy(ImVec2(0, 0));
+    }
 }
 
 void world_map_view(App& app) {
@@ -1936,6 +1987,12 @@ void page_map(App& app) {
     if (!app.view_id.empty()) tab = 0;
     const int before = tab;
     segmented("maptab", kTabs, 2, &tab, 360 * app.ui_scale);
+    // The live minimap, switched here too (also: N, or hold the touch MAP button)
+    ImGui::SameLine(0, 24 * app.ui_scale);
+    if (toggle("##mapmini", &app.cfg.minimap)) app.cfg.save(app.cfg_path);
+    ImGui::SameLine(0, 8 * app.ui_scale);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Minimap while playing");
     if (tab == 1 && before != 1) app.map_thumbs_dirty = true;
     if (tab == 1 && before == 1 && ImGui::IsWindowAppearing()) app.map_thumbs_dirty = true;
     ImGui::Dummy(ImVec2(0, 4 * app.ui_scale));
