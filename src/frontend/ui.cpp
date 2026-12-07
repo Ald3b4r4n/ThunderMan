@@ -24,6 +24,10 @@ namespace thunder {
 
 namespace {
 
+void map_start_popup(App& app);
+void ask_map_start(App& app, const std::string& id);
+std::string map_stats_line(App& app, const std::string& id);
+
 // ---------------------------------------------------------------- palette
 // Night glass: near-black navy behind, translucent violet panels with lit
 // violet-to-blue rims, white type, and a violet-to-blue gradient for what matters.
@@ -847,15 +851,42 @@ void page_home(App& app) {
     }
     card_end();
 
+    // The map being played: its runs, and back to its start
+    if (app.booted && app.mapper.in_level && !app.mapper.level.empty()) {
+        const std::string id = app.mapper.level;
+        app.refresh_map_starts();
+        section_title(app, "THIS MAP", Mapper::level_title(id).c_str());
+        std::string line = map_stats_line(app, id);
+        if (app.run_map == id) {
+            const u32 t = app.s.frame_count > app.run_start ? u32(app.s.frame_count - app.run_start) : 0;
+            const std::string now = "this run " + fmt_run_time(t) + ", " + std::to_string(app.run_deaths) +
+                                    (app.run_deaths == 1 ? " death" : " deaths");
+            line = line.empty() ? now : now + "  \xC2\xB7  " + line;
+        }
+        if (!line.empty()) muted("%s", line.c_str());
+        const bool have = app.map_starts.count(id) > 0;
+        char label[96];
+        if (app.touch_ui) std::snprintf(label, sizeof(label), "Restart this map");
+        else std::snprintf(label, sizeof(label), "Restart this map (%s)", key_label(c.keys[ACT_RESTART_MAP]).c_str());
+        ImGui::BeginDisabled(!have);
+        if (ImGui::Button(label)) ask_map_start(app, id);
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 12 * s);
+        if (!have) muted("Its start is kept a moment after you enter a map.");
+        else if (app.touch_ui) muted("While playing: hold the LOAD button.");
+        else muted("While playing, %s goes back at once (rewind undoes it).", key_label(c.keys[ACT_RESTART_MAP]).c_str());
+        map_start_popup(app);
+    }
+
     section_title(app, "PICTURE", "Applied immediately. More options in Settings.");
     int fsel = c.filter;
     if (segmented("filter", kFilterShort, FILTER_COUNT, &fsel)) choose_filter(app, fsel);
     if (filter_needs_gpu(c.filter) && !app.gpu.ok()) muted("Shaders unavailable: %s", app.gpu_why.c_str());
     if (!app.touch_ui)
-        muted("%s  save state  ·  %s  load  ·  %s  map  ·  %s  minimap  ·  %s  rewind  ·  %s  screenshot  ·  slot %d",
+        muted("%s  save state  ·  %s  load  ·  %s  map  ·  %s  minimap  ·  %s  restart map  ·  %s  rewind  ·  %s  screenshot  ·  slot %d",
               key_label(c.keys[ACT_SAVE_STATE]).c_str(), key_label(c.keys[ACT_LOAD_STATE]).c_str(), key_label(c.keys[ACT_MAP]).c_str(),
-              key_label(c.keys[ACT_MINIMAP]).c_str(), key_label(c.keys[ACT_REWIND]).c_str(), key_label(c.keys[ACT_SCREENSHOT]).c_str(),
-              c.state_slot);
+              key_label(c.keys[ACT_MINIMAP]).c_str(), key_label(c.keys[ACT_RESTART_MAP]).c_str(), key_label(c.keys[ACT_REWIND]).c_str(),
+              key_label(c.keys[ACT_SCREENSHOT]).c_str(), c.state_slot);
 
     // Action buttons, bottom right
     const ImVec2 play_size(270 * s, 74 * s);
@@ -1021,6 +1052,12 @@ void page_settings(App& app) {
         dirty |= toggle("##mkpower", &c.marks_power);
         row("Golden fists on the maps", "Where the golden fist is (stronger punches).");
         dirty |= toggle("##mkfist", &c.marks_fist);
+        row("Arrow to the nearest cage", "While playing, an arrow at the edge of the picture points to the nearest cage of the "
+                                         "map still closed, with how many screens away it is. A cage on screen gets a ring.");
+        dirty |= toggle("##cagearrow", &c.cage_arrow);
+        row("Map timer", "The time spent in the map being played (game time: pauses do not count) and your best, at the top "
+                         "of the picture; finishing a map shows its time. Times are kept either way (Map > Progress).");
+        dirty |= toggle("##maptimer", &c.map_timer);
         ImGui::EndTable();
     }
 
@@ -1109,6 +1146,14 @@ void page_settings(App& app) {
                 dirty = true;
                 app.saver_check = 0;  // decide again now
             }
+            row("Half frame rate", "While saving power, draw every other frame (30 a second); the game itself keeps its "
+                                   "full speed. When very hot: from 46\xC2\xB0" "C, or when Android says the heat is "
+                                   "severe, until it is back under 43\xC2\xB0" "C.");
+            static const char* const kHalf[] = {"Never", "When very hot", "With the saver"};
+            if (segmented("halfrate", kHalf, 3, &c.half_rate)) {
+                dirty = true;
+                app.saver_check = 0;
+            }
         }
         ImGui::EndTable();
     }
@@ -1176,6 +1221,7 @@ const char* rayman_hint(int a) {
     case ACT_REWIND: return "Hold to go back in time";
     case ACT_SCREENSHOT: return "Save the picture as a PNG";
     case ACT_MINIMAP: return "Show or hide the minimap";
+    case ACT_RESTART_MAP: return "Back to the start of the map";
     default: return "";
     }
 }
@@ -1572,6 +1618,48 @@ void page_states(App& app) {
         ImGui::PopStyleColor();
         ImGui::PopID();
     }
+
+    // The start of each map, kept on entering it
+    app.refresh_map_starts();
+    section_title(app, "START OF EACH MAP", "Kept when you enter a map. Click one to play it from there.");
+    if (app.map_starts.empty()) {
+        muted("%s", c.map_starts ? "None yet: entering a map keeps its start." : "Turned off in Settings > Save states.");
+        return;
+    }
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float mgap = 12 * s;
+    const int mcols = std::max(2, int((avail + mgap) / (200 * s + mgap)));
+    const float mw = (avail - mgap * (mcols - 1)) / mcols;
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    int k = 0;
+    for (const Mapper::World& w : Mapper::kWorlds)
+        for (int n = 1; n <= w.maps; n++) {
+            char id[8];
+            std::snprintf(id, sizeof(id), "%s%02d", w.code, n);
+            const auto it = app.map_starts.find(id);
+            if (it == app.map_starts.end()) continue;
+            if (k++ % mcols) ImGui::SameLine(0, mgap);
+            ImGui::PushID(id);
+            const ImVec2 pp = ImGui::GetCursorScreenPos();
+            const ImVec2 pic(mw - 16 * s, (mw - 16 * s) * 0.7f);
+            const ImVec2 card(mw, pic.y + line * 2 + 22 * s);
+            if (ImGui::InvisibleButton("ms", card)) ask_map_start(app, id);
+            const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(pp, ImVec2(pp.x + card.x, pp.y + card.y), hov ? kPanelHi : kPanel, 8 * s);
+            const ImVec2 ip(pp.x + 8 * s, pp.y + 8 * s);
+            dl->AddRectFilled(ip, ImVec2(ip.x + pic.x, ip.y + pic.y), rgba(10, 12, 24), 6 * s);
+            if (it->second.thumb)
+                dl->AddImageRounded(tex_id(it->second.thumb), ip, ImVec2(ip.x + pic.x, ip.y + pic.y), ImVec2(0, 0), ImVec2(1, 1),
+                                    IM_COL32_WHITE, 6 * s);
+            dl->PushClipRect(pp, ImVec2(pp.x + card.x - 6 * s, pp.y + card.y), true);
+            dl->AddText(app.font_bold, ImGui::GetFontSize(), ImVec2(ip.x, ip.y + pic.y + 6 * s), ImGui::GetColorU32(ImGuiCol_Text),
+                        Mapper::level_title(id).c_str());
+            dl->AddText(ImVec2(ip.x, ip.y + pic.y + 6 * s + line), ImGui::GetColorU32(ImGuiCol_TextDisabled), it->second.when.c_str());
+            dl->PopClipRect();
+            ImGui::PopID();
+        }
+    map_start_popup(app);
 }
 
 // ---------------------------------------------------------------- maps
@@ -1812,6 +1900,53 @@ void cage_panel(App& app, const LevelMap& m) {
     }
 }
 
+// "Play this map from its start?" for app.map_start_ask. ask_map_start() asks for it;
+// it opens here, at the caller's level (a button deep in a table has its own IDs).
+bool g_ask_map_start = false;
+
+void map_start_popup(App& app) {
+    const float s = app.ui_scale;
+    if (g_ask_map_start) {
+        g_ask_map_start = false;
+        ImGui::OpenPopup("Go to the map start?");
+    }
+    if (!ImGui::BeginPopupModal("Go to the map start?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const std::string id = app.map_start_ask;
+    const auto it = app.map_starts.find(id);
+    ImGui::Text("Play %s from its start?", Mapper::level_title(id).c_str());
+    if (it != app.map_starts.end()) muted("Saved %s, when you last entered it.", it->second.when.c_str());
+    muted("What you did since your last save state is lost (the resume point keeps the moment you left).");
+    ImGui::Dummy(ImVec2(0, 4));
+    if (ImGui::Button("Go there", ImVec2(140 * s, 0))) {
+        if (app.booted && app.cfg.auto_state && app.session_frames > 120 && app.s.msh2.enabled) app.save_state_slot(0, true);
+        ImGui::CloseCurrentPopup();
+        if (app.load_map_start(id)) app.view_id.clear();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(140 * s, 0))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void ask_map_start(App& app, const std::string& id) {
+    app.map_start_ask = id;
+    g_ask_map_start = true;
+}
+
+// "best 0:42.3 · last 0:50.1 · 3 deaths" for a map, "" if it has no record yet
+std::string map_stats_line(App& app, const std::string& id) {
+    app.ensure_stats();
+    const auto it = app.stats.find(id);
+    if (it == app.stats.end()) return {};
+    const App::MapStats& st = it->second;
+    std::string out;
+    auto add = [&](const std::string& part) { out += (out.empty() ? "" : "  Â·  ") + part; };
+    if (st.best) add("best " + fmt_run_time(st.best));
+    if (st.last && st.last != st.best) add("last " + fmt_run_time(st.last));
+    if (st.finishes) add(std::to_string(st.finishes) + (st.finishes == 1 ? " time finished" : " times finished"));
+    add(std::to_string(st.deaths) + (st.deaths == 1 ? " death" : " deaths"));
+    return out;
+}
+
 void level_map_view(App& app) {
     const float s = app.ui_scale;
     const bool live = app.view_id.empty();
@@ -1858,28 +1993,16 @@ void level_map_view(App& app) {
         const bool go = app.touch_ui ? ImGui::Button("Play from the start of this map") : ImGui::SmallButton("Play from the start of this map");
         ImGui::PopStyleColor(2);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Saved %s, when you last entered this map", start->second.when.c_str());
-        if (go) ImGui::OpenPopup("Go to the map start?");
+        if (go) ask_map_start(app, m.id);
     }
-    if (ImGui::BeginPopupModal("Go to the map start?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Play %s from its start?", Mapper::level_title(m.id).c_str());
-        if (start != app.map_starts.end()) muted("Saved %s, when you last entered it.", start->second.when.c_str());
-        muted("What you did since your last save state is lost (the resume point keeps the moment you left).");
-        ImGui::Dummy(ImVec2(0, 4));
-        if (ImGui::Button("Go there", ImVec2(140 * s, 0))) {
-            if (app.booted && app.cfg.auto_state && app.session_frames > 120 && app.s.msh2.enabled) app.save_state_slot(0, true);
-            const std::string id = m.id;
-            ImGui::CloseCurrentPopup();
-            if (app.load_map_start(id)) app.view_id.clear();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(140 * s, 0))) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
+    map_start_popup(app);
     if (m.empty()) {
         muted("%s", live ? "The whole map appears a few seconds after a level starts." : "This map has not been drawn yet.");
     } else {
         const char* how = app.touch_ui ? "drag to move, + and - to zoom" : "mouse wheel, triggers or + - zoom, drag or right stick moves";
         if (whole) muted("Whole map, %d x %d pixels  ·  %s", m.x1, m.y1, how);
+        const std::string rec = map_stats_line(app, m.id);
+        if (!rec.empty()) muted("Your runs: %s", rec.c_str());
         else muted("Explored area %d x %d pixels (drawn by an older version: the whole map replaces it next time you enter "
                    "this level)", m.x1, m.y1);
         cage_panel(app, m);
@@ -2134,6 +2257,224 @@ void world_map_view(App& app) {
     }
 }
 
+// Progress: the whole game at a glance (cages, 1-ups, maps visited and finished,
+// deaths), then one row per level; a row opens to show its maps, their times and a
+// button to play each from its start.
+void progress_view(App& app) {
+    const float s = app.ui_scale;
+    app.ensure_stats();
+    CageTracker& ct = app.mapper.cages;
+    if (app.booted) ct.scan(app.s.disc);
+
+    struct Group { const char* name; const char* world; int first, last; const CageLevel* lv; };
+    std::vector<Group> groups;
+    for (const CageLevel& lv : ct.levels) groups.push_back({lv.name, lv.world, lv.first, lv.last, &lv});
+    groups.push_back({"Candy Chateau", "CAK", 1, 4, nullptr});
+
+    auto map_id = [](const char* w, int n) {
+        char id[8];
+        std::snprintf(id, sizeof(id), "%s%02d", w, n);
+        return std::string(id);
+    };
+    auto visited = [&](const std::string& id) {
+        const auto it = app.stats.find(id);
+        return (it != app.stats.end() && it->second.visits > 0) || app.mapper.is_full(id);
+    };
+    auto finished = [&](const std::string& id) {
+        const auto it = app.stats.find(id);
+        return it != app.stats.end() && it->second.finishes > 0;
+    };
+    auto oneups = [&](const std::string& id, int& total, int& taken) {
+        for (const Landmark& lm : ct.marks)
+            if (lm.map == id && lm.kind == MARK_ONEUP) {
+                total++;
+                taken += lm.taken;
+            }
+    };
+
+    // Totals
+    int maps = 0, seen = 0, done = 0, deaths = 0, ups = 0, ups_taken = 0;
+    for (const Group& g : groups)
+        for (int n = g.first; n <= g.last; n++) {
+            const std::string id = map_id(g.world, n);
+            maps++;
+            seen += visited(id);
+            done += finished(id);
+            oneups(id, ups, ups_taken);
+            const auto it = app.stats.find(id);
+            if (it != app.stats.end()) deaths += it->second.deaths;
+        }
+    const int cages = ct.total_cages(), opened = ct.total_opened();
+    {
+        struct Box { const char* label; std::string value; std::string sub; };
+        char pct[32];
+        std::snprintf(pct, sizeof(pct), "%d%%", cages ? opened * 100 / cages : 0);
+        const Box boxes[] = {
+            {"Electoon cages", ct.known ? std::to_string(opened) + " / " + std::to_string(cages) : "-", ct.known ? pct : "start the game"},
+            {"1-ups taken", ct.known ? std::to_string(ups_taken) + " / " + std::to_string(ups) : "-", ""},
+            {"Maps visited", std::to_string(seen) + " / " + std::to_string(maps), ""},
+            {"Maps finished", std::to_string(done) + " / " + std::to_string(maps), "timed"},
+            {"Deaths", std::to_string(deaths), ""},
+        };
+        const int n = 5;
+        const float gap = 10 * s;
+        const float avail = ImGui::GetContentRegionAvail().x;
+        const int per_row = std::max(2, std::min(n, int((avail + gap) / (130 * s + gap))));
+        const float bw = (avail - gap * (per_row - 1)) / per_row, bh = 64 * s;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (int i = 0; i < n; i++) {
+            if (i % per_row) ImGui::SameLine(0, gap);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), kPanel, 8 * s);
+            dl->AddText(ImVec2(p.x + 10 * s, p.y + 6 * s), ImGui::GetColorU32(ImGuiCol_TextDisabled), boxes[i].label);
+            dl->AddText(app.font_bold, 22.0f * s, ImVec2(p.x + 10 * s, p.y + 24 * s), kAccentU, boxes[i].value.c_str());
+            if (!boxes[i].sub.empty()) {
+                const ImVec2 ts = ImGui::CalcTextSize(boxes[i].sub.c_str());
+                dl->AddText(ImVec2(p.x + bw - ts.x - 10 * s, p.y + bh - ts.y - 8 * s), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                            boxes[i].sub.c_str());
+            }
+            ImGui::Dummy(ImVec2(bw, bh));
+        }
+    }
+    ImGui::PushTextWrapPos(0.0f);
+    muted("A map counts as finished when you go on to the next one, or leave it at its exit sign. Times are game time "
+          "(pauses do not count); a run that used rewind or a save state is not a best time.");
+    ImGui::PopTextWrapPos();
+
+    // One row per level
+    static std::string open_level;
+    const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+    if (!ImGui::BeginTable("progress", 6, tf)) return;
+    ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+    ImGui::TableSetupColumn("Cages", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+    ImGui::TableSetupColumn("1-ups", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("Maps", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+    ImGui::TableSetupColumn("Best time", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+    ImGui::TableSetupColumn("Deaths", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableHeadersRow();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (const Group& g : groups) {
+        const int nmaps = g.last - g.first + 1;
+        int g_seen = 0, g_done = 0, g_deaths = 0, g_ups = 0, g_taken = 0, g_best_n = 0;
+        u32 g_best = 0;
+        for (int n = g.first; n <= g.last; n++) {
+            const std::string id = map_id(g.world, n);
+            g_seen += visited(id);
+            g_done += finished(id);
+            oneups(id, g_ups, g_taken);
+            const auto it = app.stats.find(id);
+            if (it != app.stats.end()) {
+                g_deaths += it->second.deaths;
+                if (it->second.best) {
+                    g_best += it->second.best;
+                    g_best_n++;
+                }
+            }
+        }
+        const int lc = g.lv ? int(g.lv->cages.size()) : 0, lo = g.lv ? g.lv->opened : 0;
+        const bool complete = g.lv && ct.known && lc > 0 && lo >= lc;
+        const bool is_open = open_level == g.name;
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::PushID(g.name);
+        if (ImGui::Selectable("##lvl", is_open, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap,
+                              ImVec2(0, ImGui::GetFrameHeight())))
+            open_level = is_open ? std::string() : std::string(g.name);
+        ImGui::SameLine(0, 0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(is_open ? "v " : "> ");
+        ImGui::SameLine(0, 2 * s);
+        ImGui::PushFont(app.font_bold, 15.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, complete ? kGood : kText);
+        ImGui::TextUnformatted(g.name);
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::TableSetColumnIndex(1);
+        ImGui::AlignTextToFramePadding();
+        if (g.lv && lc > 0) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float h = ImGui::GetTextLineHeight();
+            draw_cage_icon(dl, ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.42f, complete, 1.0f);
+            ImGui::Dummy(ImVec2(h * 1.1f, h));
+            ImGui::SameLine(0, 0);
+            if (ct.known) ImGui::Text("%d / %d", lo, lc);
+            else ImGui::Text("%d", lc);
+        } else {
+            muted("-");
+        }
+        ImGui::TableSetColumnIndex(2);
+        ImGui::AlignTextToFramePadding();
+        if (g_ups) ImGui::Text("%d / %d", g_taken, g_ups);
+        else muted("-");
+        ImGui::TableSetColumnIndex(3);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%d / %d", g_seen, nmaps);
+        if (g_done) {
+            ImGui::SameLine();
+            muted("(%d finished)", g_done);
+        }
+        ImGui::TableSetColumnIndex(4);
+        ImGui::AlignTextToFramePadding();
+        if (g_best_n == nmaps) ImGui::TextUnformatted(fmt_run_time(g_best).c_str());
+        else if (g_best_n) muted("%d of %d maps", g_best_n, nmaps);
+        else muted("-");
+        ImGui::TableSetColumnIndex(5);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%d", g_deaths);
+        ImGui::PopID();
+
+        if (!is_open) continue;
+        for (int n = g.first; n <= g.last; n++) {
+            const std::string id = map_id(g.world, n);
+            const auto it = app.stats.find(id);
+            const App::MapStats st = it != app.stats.end() ? it->second : App::MapStats{};
+            ImGui::TableNextRow();
+            ImGui::PushID(id.c_str());
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::Indent(22 * s);
+            ImGui::Text("Map %d", n - g.first + 1);
+            if (app.map_starts.count(id)) {
+                ImGui::SameLine(0, 10 * s);
+                if (ImGui::SmallButton("Play from its start")) ask_map_start(app, id);
+            }
+            ImGui::Unindent(22 * s);
+            ImGui::TableSetColumnIndex(1);
+            ImGui::AlignTextToFramePadding();
+            if (g.lv) {
+                int here = 0, op = 0;
+                for (const Cage& c : g.lv->cages)
+                    if (c.map == id) {
+                        here++;
+                        op += c.open;
+                    }
+                if (here && ct.known) muted("%d / %d", op, here);
+                else if (here) muted("%d", here);
+            }
+            ImGui::TableSetColumnIndex(2);
+            ImGui::AlignTextToFramePadding();
+            {
+                int t = 0, k = 0;
+                oneups(id, t, k);
+                if (t) muted("%d / %d", k, t);
+            }
+            ImGui::TableSetColumnIndex(3);
+            ImGui::AlignTextToFramePadding();
+            muted("%s", finished(id) ? "finished" : visited(id) ? "visited" : "not yet");
+            ImGui::TableSetColumnIndex(4);
+            ImGui::AlignTextToFramePadding();
+            if (st.best) muted("%s", fmt_run_time(st.best).c_str());
+            else if (st.last) muted("last %s", fmt_run_time(st.last).c_str());
+            ImGui::TableSetColumnIndex(5);
+            ImGui::AlignTextToFramePadding();
+            if (st.deaths) muted("%d", st.deaths);
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndTable();
+    map_start_popup(app);
+}
+
 void page_map(App& app) {
     // The page itself never scrolls: its parts (the information above the map, the
     // map, the world list) scroll on their own. ImGui would otherwise scroll it to
@@ -2142,14 +2483,13 @@ void page_map(App& app) {
     app.refresh_map_starts();
     if (app.booted) {
         app.mapper.try_full(app.s);
-        app.mapper.cages.scan(app.s.disc);
-        app.mapper.cages.update(app.s, app.mapper.in_level ? app.mapper.level : std::string());
+        app.refresh_cages(true);
     }
     static int tab = 0;
-    static const char* const kTabs[] = {"Level map", "World map"};
+    static const char* const kTabs[] = {"Level map", "World map", "Progress"};
     if (!app.view_id.empty()) tab = 0;
     const int before = tab;
-    segmented("maptab", kTabs, 2, &tab, 360 * app.ui_scale);
+    segmented("maptab", kTabs, 3, &tab, 480 * app.ui_scale);
     // The live minimap, switched here too (also: N, or hold the touch MAP button)
     ImGui::SameLine(0, 24 * app.ui_scale);
     if (toggle("##mapmini", &app.cfg.minimap)) app.cfg.save(app.cfg_path);
@@ -2161,10 +2501,16 @@ void page_map(App& app) {
     ImGui::Dummy(ImVec2(0, 4 * app.ui_scale));
     if (tab == 0) {
         level_map_view(app);
-    } else {
+    } else if (tab == 1) {
         const float tail = 20 * app.ui_scale + ImGui::GetStyle().ItemSpacing.y * 2;
         ImGui::BeginChild("worlds", ImVec2(0, std::max(ImGui::GetContentRegionAvail().y - tail, 60.0f)));
         world_map_view(app);
+        if (!app.view_id.empty()) tab = 0;
+        ImGui::EndChild();
+    } else {
+        const float tail = 20 * app.ui_scale + ImGui::GetStyle().ItemSpacing.y * 2;
+        ImGui::BeginChild("progress", ImVec2(0, std::max(ImGui::GetContentRegionAvail().y - tail, 60.0f)));
+        progress_view(app);
         if (!app.view_id.empty()) tab = 0;
         ImGui::EndChild();
     }
@@ -2784,6 +3130,97 @@ bool App::ui_capture_event(const SDL_Event& e) {
 // The live minimap: the whole map of the level being played in the top right corner of
 // the picture, with Rayman, the camera frame and the level's cages as they are right
 // now. A long level shows the part around Rayman. A tap or a click opens the map page.
+// The time spent in the map being played, and the best, top centre of the picture
+void draw_map_timer(App& app, ImDrawList* fg, bool hud, float ww) {
+    if (!app.cfg.map_timer || app.run_map.empty() || !app.mapper.in_level || app.mapper.level != app.run_map || app.rewinding)
+        return;
+    const float s = app.ui_scale;
+    const u32 t = app.s.frame_count > app.run_start ? u32(app.s.frame_count - app.run_start) : 0;
+    std::string txt = fmt_run_time(t);
+    const auto it = app.stats.find(app.run_map);
+    if (it != app.stats.end() && it->second.best) txt += "   best " + fmt_run_time(it->second.best);
+    const float fs = 18.0f * s;
+    const ImVec2 ts = app.font_bold->CalcTextSizeA(fs, FLT_MAX, 0.0f, txt.c_str());
+    const float y = (hud ? (app.cfg.show_fps ? 34 : 8) : 10) * s;
+    const ImVec2 pad(12 * s, 4 * s);
+    const ImVec2 a((ww - ts.x) * 0.5f - pad.x, y), b(a.x + ts.x + pad.x * 2, y + ts.y + pad.y * 2);
+    fg->AddRectFilled(a, b, IM_COL32(10, 8, 24, 150), (b.y - a.y) * 0.5f);
+    fg->AddText(app.font_bold, fs, ImVec2(a.x + pad.x, a.y + pad.y), app.run_clean ? IM_COL32(245, 245, 255, 235) : IM_COL32(170, 170, 190, 220),
+                txt.c_str());
+}
+
+// An arrow at the edge of the picture to the nearest cage of this map still closed,
+// with how far it is; a cage already on screen gets a pulsing ring instead.
+void draw_cage_arrow(App& app, ImDrawList* fg, bool hud) {
+    Mapper& mp = app.mapper;
+    if (!app.cfg.cage_arrow || !mp.in_level || !mp.cam_valid || !app.s.vdp2.display_on() || app.rewinding) return;
+    CageTracker& ct = mp.cages;
+    if (!ct.known) return;
+    const CageLevel* lv = ct.level_of(mp.level);
+    if (!lv) return;
+    const Cage* best = nullptr;
+    float bd = 1e9f;
+    static const bool all = std::getenv("TM_CAGE_ARROW_ALL") != nullptr;  // tests: opened cages count too
+    for (const Cage& c : lv->cages) {
+        if (c.map != mp.level || (c.open && !all)) continue;
+        const float d = std::hypot(float(c.x - mp.ray_x), float(c.y - mp.ray_y));
+        if (d < bd) {
+            bd = d;
+            best = &c;
+        }
+    }
+    if (!best) return;
+    const SDL_FRect pic = app.game_rect;
+    if (pic.w < 96 || pic.h < 96) return;
+    const float s = app.ui_scale;
+    const float sw = float(std::max(app.s.vdp2.frame_w, 1)), sh = float(std::max(app.s.vdp2.frame_h, 1));
+    const float kx = pic.w / sw, ky = pic.h / sh;
+    const ImVec2 cp(pic.x + (best->x - mp.cam_x) * kx, pic.y + (best->y - mp.cam_y) * ky);
+    const float t = float(ImGui::GetTime());
+    const float pulse = 0.5f + 0.5f * std::sin(t * 5.0f);
+    if (best->x >= mp.cam_x && best->x < mp.cam_x + sw && best->y >= mp.cam_y && best->y < mp.cam_y + sh) {
+        fg->AddCircle(cp, (34 + 8 * pulse) * kx, IM_COL32(255, 210, 63, int(220 - 120 * pulse)), 32, 3.0f * s);
+        return;
+    }
+    // From the middle of the picture towards the cage: stopped at an inner frame, or
+    // with the touch controls on screen (they cover the edges) on an ellipse around
+    // the middle
+    const ImVec2 c0(pic.x + pic.w * 0.5f, pic.y + pic.h * 0.5f);
+    const float dx = cp.x - c0.x, dy = cp.y - c0.y;
+    ImVec2 p;
+    if (hud) {
+        const float rx = pic.w * 0.20f, ry = pic.h * 0.28f, l = std::hypot(dx, dy);
+        const float ex = dx / l, ey = dy / l;
+        const float k = 1.0f / std::sqrt((ex / rx) * (ex / rx) + (ey / ry) * (ey / ry));
+        p = ImVec2(c0.x + ex * k, c0.y + ey * k);
+    } else {
+        const float inset = 40 * s;
+        const float hw = std::max(pic.w * 0.5f - inset, 10.0f), hh = std::max(pic.h * 0.5f - inset, 10.0f);
+        const float k = std::min(std::abs(dx) > 0.01f ? hw / std::abs(dx) : 1e9f, std::abs(dy) > 0.01f ? hh / std::abs(dy) : 1e9f);
+        p = ImVec2(c0.x + dx * k, c0.y + dy * k);
+    }
+    if (app.mini_rect.w > 0 && p.x >= app.mini_rect.x - 24 * s && p.y <= app.mini_rect.y + app.mini_rect.h + 24 * s)
+        p.y = app.mini_rect.y + app.mini_rect.h + 30 * s;  // not under the minimap
+    const float len = std::hypot(dx, dy), ux = dx / len, uy = dy / len;
+    const float r = 15 * s;
+    const ImU32 gold = IM_COL32(255, 210, 63, int(200 + 55 * pulse));
+    fg->AddCircleFilled(p, r + 3 * s, IM_COL32(12, 10, 28, 190), 24);
+    draw_cage_icon(fg, p, r, false, 0.95f);
+    // the point, outside the disc
+    const float tip = r + (9 + 3 * pulse) * s, base = r + 2 * s, wide = 7 * s;
+    fg->AddTriangleFilled(ImVec2(p.x + ux * tip, p.y + uy * tip), ImVec2(p.x + ux * base - uy * wide, p.y + uy * base + ux * wide),
+                          ImVec2(p.x + ux * base + uy * wide, p.y + uy * base - ux * wide), gold);
+    // how far: in screens
+    const int screens = std::max(1, int(std::lround(bd / sw)));
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%d %s", screens, screens == 1 ? "screen" : "screens");
+    const float fs = 13.0f * s;
+    const ImVec2 ts = app.font_bold->CalcTextSizeA(fs, FLT_MAX, 0.0f, buf);
+    const ImVec2 tp(p.x - ts.x * 0.5f, p.y + r + 6 * s);
+    fg->AddText(app.font_bold, fs, ImVec2(tp.x + 1, tp.y + 1), IM_COL32(0, 0, 0, 200), buf);
+    fg->AddText(app.font_bold, fs, tp, gold, buf);
+}
+
 void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     Mapper& mp = app.mapper;
     LevelMap& m = mp.map;
@@ -2809,13 +3246,9 @@ void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     }
     if (!app.mini_tex) return;
 
-    // Which cages are open, twice a second
+    // Which cages are open (read twice a second while playing)
     CageTracker& ct = mp.cages;
-    if (app.s.frame_count >= app.mini_cage_frame + 30 || app.s.frame_count < app.mini_cage_frame) {
-        app.mini_cage_frame = app.s.frame_count;
-        ct.scan(app.s.disc);
-        ct.update(app.s, mp.level);
-    }
+    app.refresh_cages();
 
     // Size: a share of the picture's width, at most 45% of its height. A map too long
     // for that shows about five screens around Rayman instead of all of it.
@@ -2930,13 +3363,17 @@ void App::ui_frame() {
     else if (menu_open || !booted) draw_menu(*this);
     const bool hud = touch_ui && (touch_edit || (booted && !menu_open && touch_visible()));
     mini_rect = {0, 0, 0, 0};
-    if (booted && !menu_open && !touch_edit) draw_minimap(*this, fg, hud);
+    if (booted && !menu_open && !touch_edit) {
+        draw_minimap(*this, fg, hud);
+        draw_cage_arrow(*this, fg, hud);
+        draw_map_timer(*this, fg, hud, ww);
+    }
     if (hud) touch.draw(fg, font_bold, cfg, fast, ImGui::GetIO().DeltaTime);
     if (booted && !menu_open && cfg.show_fps) {
         char buf[64];
         if (battery_temp > -1000)  // a phone: how hot it is, and the power saver when it is on
             std::snprintf(buf, sizeof(buf), "%.0f FPS%s  %.0f\xC2\xB0" "C%s", fps, fast ? "  >>" : "", battery_temp / 10.0,
-                          saver_on ? "  ECO" : "");
+                          saver_on ? (saver_half ? "  ECO \xC2\xBD" : "  ECO") : "");
         else
             std::snprintf(buf, sizeof(buf), "%.0f FPS%s", fps, fast ? "  >>" : "");
         const float fs = 18.0f * ui_scale;

@@ -211,6 +211,8 @@ void App::end_session() {
     // Resume point: where the player was when leaving (not after a crash).
     if (booted && cfg.auto_state && session_frames > 120 && s.msh2.enabled) save_state_slot(0, true);
     mapper.flush();
+    run_map.clear();  // a map left half way: no time for it
+    save_stats();
     if (booted && session_frames > 0) {
         const double secs = double(SDL_GetTicksNS() - session_start) / 1e9;
         std::time_t t = std::time(nullptr);
@@ -291,11 +293,22 @@ void App::update_power_saver() {
     if (const char* e = std::getenv("TM_THERMAL")) th = std::atoi(e);
     battery_temp = temp;
     thermal = th;
+    // Very hot: 46 C or more, or Android saying it is severe; until back under 43 C
+    if (!very_hot) very_hot = th >= 3 || (temp > -1000 && temp >= 460);
+    else very_hot = !(th <= 2 && (temp <= -1000 || temp <= 430));
     bool want = saver_on;
     if (cfg.power_saver <= 0) want = false;
     else if (cfg.power_saver >= 2) want = true;
     else if (!saver_on) want = th >= 2 || (temp > -1000 && temp >= 430);
     else want = !(th <= 1 && (temp <= -1000 || temp <= 400));
+    const bool half = want && (cfg.half_rate >= 2 || (cfg.half_rate == 1 && very_hot));
+    if (half != saver_half) {
+        saver_half = half;
+        if (booted && want == saver_on && cfg.half_rate == 1)
+            show_toast(half ? "The phone is very hot: drawing 30 frames a second (the game keeps its speed)"
+                            : "Back to 60 frames a second",
+                       4.0);
+    }
     if (want == saver_on) return;
     saver_on = want;
     if (cfg.power_saver != 1 || !booted) return;
@@ -574,6 +587,9 @@ void hotkey(App& app, int action) {
         app.cfg.save(app.cfg_path);
         app.show_toast(app.cfg.minimap ? "Minimap on" : "Minimap off", 1.5);
         break;
+    case ACT_RESTART_MAP:
+        app.restart_map();
+        break;
     case ACT_MAP:
         if (!app.booted) break;
         if (app.menu_open && app.page == PAGE_MAP) { set_menu(app, false); break; }
@@ -814,7 +830,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 } else if (int(e.key.scancode) == app.cfg.keys[ACT_FAST_FORWARD]) {
                     app.fast = true;
                 } else {
-                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT, ACT_MINIMAP})
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT, ACT_MINIMAP, ACT_RESTART_MAP})
                         if (int(e.key.scancode) == app.cfg.keys[a]) hotkey(app, a);
                 }
                 break;
@@ -826,7 +842,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 if (int(e.gbutton.button) == app.cfg.pad[ACT_MENU]) set_menu(app, !app.menu_open);
                 else if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = true;
                 else
-                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT, ACT_MINIMAP})
+                    for (int a : {ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_SCREENSHOT, ACT_MINIMAP, ACT_RESTART_MAP})
                         if (int(e.gbutton.button) == app.cfg.pad[a]) hotkey(app, a);
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -847,6 +863,13 @@ int run_sdl(Saturn& s, Options& opt) {
         if (app.touch.take_fast()) app.fast = !app.fast;
         if (app.touch.take_map() && app.booted) hotkey(app, ACT_MAP);
         if (app.touch.take_minimap() && app.booted) hotkey(app, ACT_MINIMAP);
+        if (app.touch.take_restart() && app.booted) {  // LOAD held: back to the start of the map
+            const bool ok = app.restart_map();
+            app.touch.confirm(false, ok);
+#if defined(__ANDROID__)
+            if (app.cfg.touch_haptics) android::haptic_event(ok ? 55 : 220, ok ? 255 : 140);
+#endif
+        }
         // Quick save / load buttons: the button shows how it went, and the phone confirms it
         for (const bool save : {true, false}) {
             if (!(save ? app.touch.take_save() : app.touch.take_load()) || !app.booted) continue;
@@ -932,11 +955,13 @@ int run_sdl(Saturn& s, Options& opt) {
 
         // Emulation
         const bool emulate = app.booted && !app.menu_open;
+        bool skipped_pic = false;  // power saver: this frame is not drawn
         const Uint64 frame_t0 = SDL_GetTicksNS();
         const bool want_rewind = emulate && app.cfg.rewind && !app.rewind.empty() &&
                                  (action_held(app, ACT_REWIND) || (app.touch_visible() && app.touch.rewind_held()));
         if (want_rewind) {
             // Going back: one kept step per frame (kRewindEvery times real speed), no sound
+            app.run_clean = false;  // the map timer: not a best time any more
             if (!app.rewinding) {
                 app.rewinding = true;
                 app.fast = false;
@@ -968,7 +993,10 @@ int run_sdl(Saturn& s, Options& opt) {
             for (const ScriptedPress& sp : script)  // --input in a window: tests
                 if (int(s.frame_count) >= sp.from && int(s.frame_count) <= sp.to) pad_bits |= sp.mask;
             s.smpc.pad[0] = pad_bits;
+            skipped_pic = app.saver_half && (s.frame_count & 1);
+            s.vdp2.skip_render = skipped_pic;
             s.run_frame();
+            s.vdp2.skip_render = false;
             app.session_frames++;
             app.mapper.frame(s, s.frame_count);
             // A map was just entered: once it has finished loading (no disc read for two
@@ -979,6 +1007,8 @@ int run_sdl(Saturn& s, Options& opt) {
                 app.map_start_seen = app.mapper.entries;
                 if (app.cfg.map_starts) app.save_map_start();
             }
+            app.track_run();      // the map timer
+            if (app.mapper.in_level) app.refresh_cages();
             if (!s.msh2.enabled) {
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThunderMan",
                                          "The emulated CPU stopped (see the console log for details).", app.win);
@@ -1005,7 +1035,10 @@ int run_sdl(Saturn& s, Options& opt) {
             // Vibration on a hit or a lost life (Rayman's own counters)
             if (s.cheats.active && s.msh2.enabled) {
                 const int hp = s8(s.bus.read8(Cheats::kHitPoints)), lives = s16(s.bus.read16(Cheats::kLives));
-                if (app.last_lives >= 0 && lives == app.last_lives - 1) app.rumble(2);
+                if (app.last_lives >= 0 && lives == app.last_lives - 1) {
+                    app.rumble(2);
+                    app.count_death();
+                }
                 else if (app.last_hp > 0 && hp == app.last_hp - 1) app.rumble(1);
                 app.last_hp = hp;
                 app.last_lives = lives;
@@ -1052,7 +1085,10 @@ int run_sdl(Saturn& s, Options& opt) {
                          (unsigned long long)s.frame_count, int(s16(s.bus.read16(Cheats::kRayX))), int(s16(s.bus.read16(Cheats::kRayY))),
                          app.rewind.steps(), app.rewind.bytes() / 1048576.0, app.rewinding ? " rewinding" : "");
         const Uint64 emu_t1 = SDL_GetTicksNS();
-        // Video: game frame (frozen while the menu is open), then the UI on top
+        // Video: game frame (frozen while the menu is open), then the UI on top.
+        // Skipped on the frames the power saver does not draw.
+        const bool draw_now = !skipped_pic;
+        if (draw_now) {
         SDL_SetRenderDrawColor(app.ren, 0, 0, 0, 255);
         SDL_RenderClear(app.ren);
         if (app.touch_ui) app.layout_touch();
@@ -1069,6 +1105,7 @@ int run_sdl(Saturn& s, Options& opt) {
         }
         ImGui::Render();
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), app.ren);
+        }
         loop_no++;
         if (shot_pattern && ("," + shot_at + ",").find("," + std::to_string(loop_no) + ",") != std::string::npos) {
             if (SDL_Surface* sf = SDL_RenderReadPixels(app.ren, nullptr)) {
@@ -1083,7 +1120,7 @@ int run_sdl(Saturn& s, Options& opt) {
         if (loop_no == env_int("TM_UI_EDIT_AT", -1)) { app.touch_edit = true; app.touch.edit_begin(app.cfg); }
         if (loop_no == exit_at) app.running = false;
         const Uint64 draw_t1 = SDL_GetTicksNS();
-        SDL_RenderPresent(app.ren);
+        if (draw_now) SDL_RenderPresent(app.ren);
 
         // Run-ahead runs each frame about two and a half times. On a device that cannot
         // do that in time the game would run slow: when most frames of the last four

@@ -31,4 +31,6 @@ int run_sdl(Saturn& s, Options& opt);
 struct ScriptedPress { u16 mask; int from, to; };
 std::vector<ScriptedPress> parse_input_script(const std::string& spec);
 
+std::string fmt_run_time(u32 frames);  // "1:23.4" from game frames
+
 }  // namespace thunder

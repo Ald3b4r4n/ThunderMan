@@ -33,7 +33,8 @@ Forest included) on Windows and Android. Development is tracked in
 | Android (arm64): touch controls, Bluetooth/USB controllers, the same menu and options | done (beta) |
 | Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
 | GPU shader filters: xBR, AMD FSR 1 (EASU + RCAS), CRT | done (Vulkan) |
-| Save states (8 slots + automatic resume point + the start of each map), whole level maps, live minimap, world map, Electoon cage tracker | done |
+| Save states (8 slots + automatic resume point + the start of each map), whole level maps, live minimap, world map, Electoon cage tracker, arrow to the next cage | done |
+| Progress: cages, 1-ups, maps finished, deaths, map timer and best times, restart map | done |
 | Rewind (up to 60 s), run-ahead (1 frame), vibration on hits, screenshots | done |
 | Enhancements: widescreen, high-resolution rendering | planned |
 
@@ -54,12 +55,12 @@ Menu pages:
 | Page | What it does |
 |---|---|
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
-| Save states | Resume point and 8 slots with pictures: save, load, delete |
-| Map | The whole map of the level being played (zoom with the wheel, the triggers or the + and - buttons, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians, exit signs, 1-ups, power-ups and golden fists, *Play from the start of this map*, and the world map with every map drawn so far and the cages of each level |
+| Save states | Resume point and 8 slots with pictures: save, load, delete; the start of each map, with its picture |
+| Map | The whole map of the level being played (zoom with the wheel, the triggers or the + and - buttons, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians, exit signs, 1-ups, power-ups and golden fists, *Play from the start of this map*, the world map with every map drawn so far and the cages of each level, and a Progress tab (cages, 1-ups, maps finished, best times, deaths, per level and per map) |
 | Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
-| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, power saver (Android), CD speed, resume point, start of each map, map markers |
+| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, power saver and half frame rate (Android), CD speed, resume point, start of each map, map markers, arrow to the nearest cage, map timer |
 
 Settings live in `thunderman.ini` and saves in `saves\` next to `ThunderMan.exe`:
 game saves (backup memory), `saves\states\` (save states; `saves\states\maps\`
@@ -119,7 +120,19 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
   1.5 MB each, one per map, replaced each time). The map page then has *Play from
   the start of this map*, also for a map opened from the world map (its picture
   has a green play badge): to go back for a missed cage or practise a hard part.
-  Settings > Save states turns it off or deletes them.
+  Settings > Save states turns it off or deletes them. The Save states page lists
+  them with their pictures.
+- **F6** (or a bound controller button, or holding the touch **LOAD** button for
+  0.6 s, or *Restart this map* on Home) restarts the map being played from its start.
+- While a map still has a closed cage, an **arrow** at the edge of the picture points
+  to the nearest one ("3 screens"); on screen it gets a pulsing ring. Settings >
+  Display > *Arrow to the nearest cage* turns it off.
+- **Progress** (a tab of the map page): cages, 1-ups taken, maps visited and
+  finished, deaths, and per level and per map the best time. Every visit to a map
+  is timed in game time; it is finished when the game goes on to the next map or
+  you leave it at its exit sign. A run that used rewind or a save state is not a
+  best time. Settings > Display > *Map timer* shows the clock while you play. The
+  numbers are kept in `saves\stats.txt`.
 - **Backspace** (hold) rewinds: the last 20 seconds of play are kept (10 to 60 in
   Settings > Play) and the game runs backwards, twice as fast, while you hold it.
   A fall into a pit is undone in a second. Rewind can be turned off in Settings.
@@ -152,6 +165,7 @@ Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
 | *Menu* | ThunderMan menu | Esc | View |
 | *Fast forward* | | Tab (hold) | Right stick press (hold) |
 | *Save state / load state* | | F5 / F9 | (unbound) |
+| *Restart map* | | F6 | (unbound) |
 | *Map* | | M | (unbound) |
 | *Rewind* | | Backspace (hold) | Left stick press (hold) |
 | *Screenshot* | | F12 | (unbound) |
@@ -168,7 +182,7 @@ F11 or Alt+Enter toggles fullscreen.
    the left, the six buttons (a ring: Y, Z, C, B, A, X) on the right, L and R above
    them, START under the picture; Menu, quick save and quick load ("SAVE 1" / "LOAD 1"
    under them name the slot; the button turns green or blue with a tick, and the
-   phone buzzes, when it worked) are in the top-left corner, rewind (hold it), picture mode and fast
+   phone buzzes, when it worked; holding LOAD for 0.6 s restarts the map) are in the top-left corner, rewind (hold it), picture mode and fast
    forward in the top-right one. The touch controls hide while a controller is used
    and come back on a touch. Size (overall, and for the D-pad, the buttons and the
    small buttons on their own), opacity, lighting, height, vibration and a
@@ -194,6 +208,10 @@ more, or Android saying it is heating up) run-ahead is turned off and the light
 Sharp filter replaces the heavier ones until it is back under 40 °C; a message says
 when it starts and stops. It can also be Off or Always on. With *Show FPS* on, the
 battery temperature is shown next to the frame rate, with ECO while the saver is on.
+*Half frame rate* goes further when the phone is very hot (46 °C, or Android saying
+the heat is severe): every other frame is emulated but not drawn, so the GPU does
+half the work while the game keeps its speed and sound (ECO ½). It can also be
+Never, or on whenever the saver is.
 
 ## Building
 

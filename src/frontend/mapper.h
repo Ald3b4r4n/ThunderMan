@@ -46,6 +46,7 @@ struct Mapper {
     // reload of the same map after a lost life, nor a state load. The frame it happened.
     u64 entries = 0;
     u64 entry_frame = 0;
+    bool entry_direct = false;       // the last one came straight from another map
     u64 last_read() const { return last_read_frame_; }  // frame of the last disc read
     LevelMap map;                    // the current level's map
     std::string dir;                 // folder for the PNG files

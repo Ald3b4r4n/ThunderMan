@@ -60,6 +60,7 @@ public:
     static constexpr int kMaxW = 704, kMaxH = 512;
     std::vector<u32> frame;
     int frame_w = 320, frame_h = 224;
+    bool skip_render = false;   // leave `frame` as it is this frame (power saver: half frame rate)
 
     u64 lines_rendered = 0;
     bool display_on() const { return (regs_[0] & 0x8000) != 0; }

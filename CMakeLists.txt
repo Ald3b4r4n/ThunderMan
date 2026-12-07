@@ -135,6 +135,7 @@ if(TM_WITH_SDL)
     src/frontend/mapper.cpp
     src/frontend/cages.cpp
     src/frontend/states.cpp
+    src/frontend/progress.cpp
     src/frontend/touch.cpp src/frontend/touch_menu.cpp)
   target_compile_definitions(ThunderMan PRIVATE TM_WITH_SDL=1)
   target_link_libraries(ThunderMan PRIVATE SDL3::SDL3-static imgui)

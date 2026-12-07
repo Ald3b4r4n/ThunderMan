@@ -124,13 +124,45 @@ struct App {
     struct MapStart {
         std::string when;
         u64 bytes = 0;
+        SDL_Texture* thumb = nullptr;  // its picture (made by refresh_map_starts)
+        int thumb_w = 0, thumb_h = 0;
     };
     std::map<std::string, MapStart> map_starts;  // map id -> when it was saved
     u64 map_start_seen = 0;     // mapper.entries already saved (or skipped)
     std::string load_map_after_boot;  // map start to load as soon as the game has booted
+    std::string map_start_ask;  // the map whose "go to its start?" question is open
+
+    // Time and deaths in each map (progress.cpp)
+    struct MapStats {
+        u32 best = 0, last = 0;  // frames; 0 = none
+        int deaths = 0, visits = 0, finishes = 0;
+    };
+    std::map<std::string, MapStats> stats;
+    bool stats_loaded = false, stats_dirty = false;
+    std::string run_map;        // the map being timed ("" = none)
+    u64 run_start = 0;          // frame it started on
+    bool run_clean = true;      // no rewind or state load since
+    int run_deaths = 0;
+    u64 run_entries = 0;        // mapper.entries already seen
+    int run_last_x = 0, run_last_y = 0;  // where Rayman was last seen in it
+    void ensure_stats();
+    void save_stats();
+    void start_run(const std::string& id, u64 frame);
+    void end_run(bool finished, u64 frame);
+    bool run_near_exit() const;
+    void track_run();
+    void count_death();
+    bool restart_map();         // back to the start of the map being played
+
+    // Cages: read from the game at most twice a second while playing
+    u64 cage_frame = 0;
+    std::vector<int> cage_prev; // each level's count last time (to say when one is done)
+    void refresh_cages(bool force = false);
 
     // Power saver (Android): run-ahead off and a cheaper filter while it is on
     bool saver_on = false;
+    bool saver_half = false;    // ... and drawing every other frame
+    bool very_hot = false;
     int battery_temp = -1000;   // tenths of a degree Celsius, -1000 = unknown
     int thermal = -1;           // the system's thermal status (0 none .. 6 shutdown), -1 = unknown
     Uint64 saver_check = 0;     // next time to read the temperature

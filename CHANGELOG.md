@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.5.0 - 2026-12-07
+
+Progress, times, a way back to the start of a map, and an arrow to the next cage.
+
+- Restart map: **F6** (or a controller button bound in Controls), holding the touch
+  **LOAD** button for 0.6 s (a green ring fills around it), or *Restart this map* on
+  Home goes back to the start of the map being played, from its kept start.
+- Arrow to the nearest closed cage: while a map still has a cage to open, an arrow
+  at the edge of the picture points to the nearest one and says how many screens
+  away it is; on screen, the cage gets a pulsing ring. Settings > Display turns it off.
+- Progress tab on the map page: cages, 1-ups taken, maps visited and finished, and
+  deaths, for the whole game and per level (a level opens into its maps, each with
+  *Play from its start*). A message says when the last cage of a level is opened.
+- The start of each map is listed on the Save states page, with its picture, in the
+  order of the world; a click asks, then plays from there.
+- Map timer: each visit to a map is timed in game time (pauses and the menu do not
+  count). It is finished when the game goes straight on to the next map, or leaves
+  the map at its exit sign. Best time, last time, finishes and deaths of every map
+  are kept in `saves/stats.txt` and shown on the map page, Home and the Progress
+  tab. A run that used rewind or a save state is timed but is not a best time;
+  *Restart map* starts a clean one. Settings > Display > *Map timer* shows the clock
+  at the top of the picture and a message at the end of each map.
+- Power saver: *Half frame rate* (Settings > Play: Never, When very hot, With the
+  saver). When very hot (46 °C, or Android saying the heat is severe, until back
+  under 43 °C) every other frame is emulated but not drawn: 30 pictures a second,
+  the game keeps its speed and sound. The FPS counter shows ECO ½.
+
 ## 1.4.0 - 2026-12-07
 
 The start of each map, more markers, and a power saver for phones.

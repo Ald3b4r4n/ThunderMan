@@ -11,6 +11,7 @@ enum Action : int {
     ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT, ACT_START,
     ACT_A, ACT_B, ACT_C, ACT_X, ACT_Y, ACT_Z, ACT_L, ACT_R,
     ACT_MENU, ACT_FAST_FORWARD, ACT_SAVE_STATE, ACT_LOAD_STATE, ACT_MAP, ACT_REWIND, ACT_SCREENSHOT, ACT_MINIMAP,
+    ACT_RESTART_MAP,
     ACT_COUNT
 };
 constexpr int kSaturnActions = ACT_MENU;
@@ -55,6 +56,8 @@ struct Config {
     bool marks_lives = true;    // 1-ups on the maps
     bool marks_power = true;    // power-ups (small and big "P")
     bool marks_fist = true;     // golden fists
+    bool cage_arrow = true;     // an arrow at the edge of the picture to the nearest closed cage
+    bool map_timer = false;     // the time spent in the current map, while playing
 
     // Graphics
     int filter = FILTER_SHARP_BILINEAR;
@@ -108,6 +111,7 @@ struct Config {
     int run_ahead = 0;          // frames run ahead and rolled back, for less input lag (0 or 1)
     bool rumble = true;         // phone / controller vibration when Rayman is hit or loses a life
     int power_saver = 1;        // Android: 0 off, 1 when the phone is hot, 2 always
+    int half_rate = 1;          // while saving power, draw 30 frames a second: 0 never, 1 when very hot, 2 always
 
     // Save states
     int state_slot = 1;         // 1..kStateSlots, used by the quick save/load keys

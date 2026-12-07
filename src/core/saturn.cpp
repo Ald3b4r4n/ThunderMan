@@ -97,7 +97,7 @@ void Saturn::run_frame() {
             if (ssh2.enabled) ssh2.run(kSlice);
             lap(1);
         }
-        if (line < vis_h) vdp2.render_line(line);
+        if (line < vis_h && !vdp2.skip_render) vdp2.render_line(line);
         lap(2);
 
         vdp2.hblank = true;

@@ -22,6 +22,7 @@ const ActionInfo kActions[ACT_COUNT] = {
     {"Menu", "menu", 0}, {"Fast forward", "fast_forward", 0},
     {"Save state", "save_state", 0}, {"Load state", "load_state", 0}, {"Map", "map", 0},
     {"Rewind", "rewind", 0}, {"Screenshot", "screenshot", 0}, {"Minimap", "minimap", 0},
+    {"Restart map", "restart_map", 0},
 };
 
 std::string pad_to_string(int b) {
@@ -70,6 +71,7 @@ void Config::default_keys() {
         SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB,
         SDL_SCANCODE_F5, SDL_SCANCODE_F9, SDL_SCANCODE_M,
         SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_F12, SDL_SCANCODE_N,
+        SDL_SCANCODE_F6,
     };
     std::copy(k, k + ACT_COUNT, keys);
 }
@@ -95,6 +97,7 @@ void Config::default_pad() {
         SDL_GAMEPAD_BUTTON_LEFT_STICK,     // Rewind <- left stick click
         kPadNone,                          // screenshot: menu, or bind it
         kPadNone,                          // minimap on / off: bind it
+        kPadNone,                          // restart the map: bind it
     };
     std::copy(p, p + ACT_COUNT, pad);
 }
@@ -133,6 +136,8 @@ void Config::load(const std::string& path) {
     get_b("marks_lives", marks_lives);
     get_b("marks_power", marks_power);
     get_b("marks_fist", marks_fist);
+    get_b("cage_arrow", cage_arrow);
+    get_b("map_timer", map_timer);
     get_i("filter", filter, 0, FILTER_COUNT - 1);
     get_i("aspect", aspect, 0, ASPECT_COUNT - 1);
     get_b("integer_scale", integer_scale);
@@ -183,6 +188,7 @@ void Config::load(const std::string& path) {
     get_b("auto_state", auto_state);
     get_b("map_starts", map_starts);
     get_i("power_saver", power_saver, 0, 2);
+    get_i("half_rate", half_rate, 0, 2);
     get_s("last_played", last_played);
     get_i("last_seconds", last_seconds, 0, 1 << 30);
     { auto it = kv.find("last_frames"); if (it != kv.end()) last_frames = std::atoll(it->second.c_str()); }
@@ -213,6 +219,7 @@ void Config::save(const std::string& path) const {
     f << "renderer=" << renderer << "\nshow_fps=" << show_fps << "\n";
     f << "minimap=" << minimap << "\nminimap_size=" << minimap_size << "\n";
     f << "marks_lives=" << marks_lives << "\nmarks_power=" << marks_power << "\nmarks_fist=" << marks_fist << "\n";
+    f << "cage_arrow=" << cage_arrow << "\nmap_timer=" << map_timer << "\n";
     f << "filter=" << filter << "\naspect=" << aspect << "\ninteger_scale=" << integer_scale << "\n";
     f << "scanlines=" << scanlines << "\nfsr_sharpness=" << fsr_sharpness << "\ncrt_mask=" << crt_mask << "\n";
     f << "volume=" << volume << "\nmusic_volume=" << music_volume << "\n";
@@ -224,7 +231,7 @@ void Config::save(const std::string& path) const {
       << "\ntouch_size_dpad=" << touch_size_dpad << "\ntouch_size_actions=" << touch_size_actions
       << "\ntouch_size_small=" << touch_size_small << "\n";
     f << "rewind=" << rewind << "\nrewind_seconds=" << rewind_seconds << "\nrun_ahead=" << run_ahead
-      << "\nrumble=" << rumble << "\npower_saver=" << power_saver << "\n";
+      << "\nrumble=" << rumble << "\npower_saver=" << power_saver << "\nhalf_rate=" << half_rate << "\n";
     for (int e = 0; e < TE_COUNT; e++)
         f << "touch_off_" << touch_element_key(e) << "=" << touch_off[e][0] << "," << touch_off[e][1] << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";

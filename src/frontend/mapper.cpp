@@ -328,6 +328,7 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
             std::isdigit(u8(f[8])) && std::isdigit(u8(f[9]))) {
             const std::string id = f.substr(5, 5);
             if (!in_level || id != level) {
+                entry_direct = in_level && !level.empty();
                 entries++;
                 entry_frame = frame_no;
             }

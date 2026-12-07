@@ -94,10 +94,10 @@ bool parse(const std::vector<u8>& d, Header& h, std::vector<u32>* thumb, std::ve
     return true;
 }
 
-// Just the time and the level, from the start of a file
-bool read_head(const std::string& path, Header& h) {
+// The time, the level and the picture, from the start of a file
+bool read_thumb(const std::string& path, Header& h, std::vector<u32>& thumb) {
     std::ifstream f(u8_to_path(path), std::ios::binary);
-    u8 b[32];
+    u8 b[28];
     if (!f.read(reinterpret_cast<char*>(b), sizeof(b))) return false;
     u32 magic, version;
     std::memcpy(&magic, b, 4);
@@ -106,7 +106,11 @@ bool read_head(const std::string& path, Header& h) {
     std::memcpy(&h.time, b + 8, 8);
     std::memcpy(h.level, b + 16, 8);
     h.level[7] = 0;
-    return true;
+    std::memcpy(&h.tw, b + 24, 2);
+    std::memcpy(&h.th, b + 26, 2);
+    if (h.tw > 1024 || h.th > 1024) return false;
+    thumb.resize(size_t(h.tw) * h.th);
+    return thumb.empty() || bool(f.read(reinterpret_cast<char*>(thumb.data()), std::streamsize(thumb.size() * 4)));
 }
 
 // Half-size thumbnail of the last picture (box filter)
@@ -193,6 +197,9 @@ bool load_state_file(App& app, const std::string& path, const std::string& missi
     app.mapper.set_level(h.level);
     app.mapper.in_level = h.level[0] != 0;
     app.map_start_seen = app.mapper.entries;  // not a map entered: nothing to keep
+    app.run_map.clear();                      // the timer starts again at the next map
+    app.run_entries = app.mapper.entries;
+    app.cage_prev.clear();                    // another moment of play: no "level done" from it
     app.last_hp = app.last_lives = -1;
     if (app.audio) SDL_ClearAudioStream(app.audio);
     if (app.menu_open) {
@@ -281,8 +288,11 @@ bool App::load_map_start(const std::string& id) {
         req_boot = true;
         return true;
     }
-    return load_state_file(*this, map_start_path(id), "This map has no saved start yet",
-                           "Back at the start of " + Mapper::level_title(id));
+    if (!load_state_file(*this, map_start_path(id), "This map has no saved start yet",
+                         "Back at the start of " + Mapper::level_title(id)))
+        return false;
+    start_run(id, s.frame_count);  // a clean run from the map's own start
+    return true;
 }
 
 void App::delete_map_starts() {
@@ -293,15 +303,27 @@ void App::delete_map_starts() {
 
 void App::refresh_map_starts() {
     if (!g_map_starts_dirty.exchange(false)) return;
+    for (auto& [id, ms] : map_starts)
+        if (ms.thumb) SDL_DestroyTexture(ms.thumb);
     map_starts.clear();
     namespace fs = std::filesystem;
     std::error_code ec;
     for (fs::directory_iterator it(u8_to_path(saves_dir()) / "states" / "maps", ec), end; !ec && it != end; it.increment(ec)) {
         if (it->path().extension() != ".tms") continue;
         Header h;
-        if (!read_head(path_to_u8(it->path()), h)) continue;
+        std::vector<u32> thumb;
+        if (!read_thumb(path_to_u8(it->path()), h, thumb)) continue;
         MapStart ms;
         ms.when = fmt_time(h.time);
+        if (ren && h.tw && h.th) {
+            ms.thumb = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, h.tw, h.th);
+            if (ms.thumb) {
+                SDL_UpdateTexture(ms.thumb, nullptr, thumb.data(), h.tw * 4);
+                SDL_SetTextureScaleMode(ms.thumb, SDL_SCALEMODE_LINEAR);
+            }
+            ms.thumb_w = h.tw;
+            ms.thumb_h = h.th;
+        }
         std::error_code size_ec;
         ms.bytes = it->file_size(size_ec);
         map_starts[path_to_u8(it->path().stem())] = ms;
@@ -352,6 +374,10 @@ void App::free_textures() {
     if (mini_tex) SDL_DestroyTexture(mini_tex);
     mini_tex = nullptr;
     mini_version = ~0ull;
+    for (auto& [id, ms] : map_starts)
+        if (ms.thumb) SDL_DestroyTexture(ms.thumb);
+    map_starts.clear();
+    g_map_starts_dirty = true;
     for (auto& [k, t] : map_thumbs)
         if (t) SDL_DestroyTexture(t);
     map_thumbs.clear();
