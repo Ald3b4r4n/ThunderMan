@@ -21,6 +21,23 @@ if(TM_WITH_SDL)
     GIT_TAG release-3.4.22
     GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(SDL3)
+
+  # Dear ImGui (MIT): launcher and in-game menu
+  FetchContent_Declare(imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.92.9
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(imgui)
+  add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
+  target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+  target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+  target_link_libraries(imgui PUBLIC SDL3::SDL3-static)
 endif()
 
 # Musashi 68000 core (MIT) for the Saturn sound CPU. The opcode handlers are
@@ -57,6 +74,7 @@ add_library(tmcore STATIC
   src/core/backup.cpp
   src/core/bus.cpp
   src/core/cdblock.cpp
+  src/core/cheats.cpp
   src/core/disc.cpp
   src/core/hle_bios.cpp
   src/core/saturn.cpp
@@ -80,9 +98,16 @@ endif()
 add_executable(ThunderMan src/main.cpp)
 target_link_libraries(ThunderMan PRIVATE tmcore)
 if(TM_WITH_SDL)
-  target_sources(ThunderMan PRIVATE src/frontend/sdl_frontend.cpp)
+  target_sources(ThunderMan PRIVATE
+    src/frontend/sdl_frontend.cpp
+    src/frontend/config.cpp
+    src/frontend/upscale.cpp
+    src/frontend/ui.cpp)
   target_compile_definitions(ThunderMan PRIVATE TM_WITH_SDL=1)
-  target_link_libraries(ThunderMan PRIVATE SDL3::SDL3-static)
+  target_link_libraries(ThunderMan PRIVATE SDL3::SDL3-static imgui)
+  if(MSVC)
+    target_compile_options(ThunderMan PRIVATE /utf-8)
+  endif()
 endif()
 
 enable_testing()

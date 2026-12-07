@@ -47,6 +47,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/$name/licenses | Out-Null
           Copy-Item build/_deps/sdl3-src/LICENSE.txt dist/$name/licenses/SDL3-LICENSE.txt
           Copy-Item build/_deps/musashi-src/readme.txt dist/$name/licenses/Musashi-readme.txt
+          Copy-Item build/_deps/imgui-src/LICENSE.txt dist/$name/licenses/DearImGui-LICENSE.txt
           Copy-Item build/_deps/musashi-src/softfloat/README.txt dist/$name/licenses/SoftFloat-README.txt
           Compress-Archive -Path dist/$name/* -DestinationPath dist/$name.zip -Force
 

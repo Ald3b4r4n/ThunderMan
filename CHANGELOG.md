@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.0 - 2026-12-07
+
+Launcher and in-game menu, Xbox controller support, cheats and picture options.
+
+- Launcher: ThunderMan now opens on a menu instead of starting the game straight
+  away. Pages: Home (disc, last session, Play), Settings, Controls, Saves and Cheats.
+  The same menu opens during play with Esc or the controller's View button; the game
+  pauses while it is open. `--play` skips the launcher.
+- Controls: every Saturn button and the Menu / Fast forward hotkeys can be rebound
+  for the keyboard and for the controller. Xbox controllers (USB, Bluetooth, wireless
+  adapter) are detected automatically and can drive the menu (LB/RB switch pages).
+  Default Xbox layout for Rayman: A jumps (Saturn C), X punches (Saturn A).
+- Cheats for Rayman (USA) T-17701G: infinite lives, infinite health and super jump
+  (about 2.5x or 5x higher). They patch the game's own variables each frame and stay
+  off for any other disc.
+- Saves: lists the saves in the internal backup memory, deletes single saves, and
+  makes or restores backups of the whole memory (a backup is always made before a
+  delete or restore).
+- Graphics: Vulkan renderer by default (Direct3D 12, Direct3D 11 and OpenGL can be
+  chosen, and ThunderMan falls back automatically when one is unavailable).
+  Upscaling filters: pixel, bilinear, sharp bilinear (new default), and the Scale2x,
+  Scale3x and Scale4x pixel-art upscalers. Aspect ratio 4:3 / square pixels / stretch,
+  integer scaling, CRT-style scanlines, VSync, FPS counter, window size 1x-6x and
+  borderless fullscreen.
+- Audio: master and music (CD audio) volume. Emulation: CD speed 1x/2x/4x.
+- Settings, bindings, cheats and last-session statistics are kept in
+  `thunderman.ini` next to `ThunderMan.exe`, and saves in the `saves` folder next to
+  it (both used to follow the working folder).
+- Dear ImGui (MIT) added for the menu.
+
 ## 0.3.1 - 2026-12-06
 
 - SCSP key on/off is now edge-triggered per slot. KYONEX applies to all 32 slots, and

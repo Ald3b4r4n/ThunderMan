@@ -1,52 +1,280 @@
-// ThunderMan - SDL3 frontend: window, input, audio, pacing
+// ThunderMan - SDL3 frontend: window, renderer, input, audio, pacing
+#include "frontend/app.h"
+#include "core/path_util.h"
+#include "frontend/upscale.h"
+#include "imgui.h"
+#include "imgui_impl_sdl3.h"
+#include "imgui_impl_sdlrenderer3.h"
 #include <algorithm>
-#include "core/saturn.h"
-#include "frontend/frontend.h"
-#include <SDL3/SDL.h>
-#include <atomic>
-#include <string>
+#include <cmath>
+#include <cstdlib>
+#include <ctime>
 
 namespace thunder {
 
 namespace {
 
-struct KeyMap { SDL_Scancode key; u16 button; };
-const KeyMap kKeys[] = {
-    {SDL_SCANCODE_UP, PAD_UP},       {SDL_SCANCODE_DOWN, PAD_DOWN},
-    {SDL_SCANCODE_LEFT, PAD_LEFT},   {SDL_SCANCODE_RIGHT, PAD_RIGHT},
-    {SDL_SCANCODE_RETURN, PAD_START},
-    {SDL_SCANCODE_Z, PAD_A},         {SDL_SCANCODE_X, PAD_B},  {SDL_SCANCODE_C, PAD_C},
-    {SDL_SCANCODE_A, PAD_X},         {SDL_SCANCODE_S, PAD_Y},  {SDL_SCANCODE_D, PAD_Z},
-    {SDL_SCANCODE_Q, PAD_L},         {SDL_SCANCODE_W, PAD_R},
-};
+constexpr Uint64 kFrameNs = 16683333;  // 59.94 Hz
 
-struct PadMap { SDL_GamepadButton b; u16 button; };
-const PadMap kPad[] = {
-    {SDL_GAMEPAD_BUTTON_DPAD_UP, PAD_UP},     {SDL_GAMEPAD_BUTTON_DPAD_DOWN, PAD_DOWN},
-    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, PAD_LEFT}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_RIGHT},
-    {SDL_GAMEPAD_BUTTON_START, PAD_START},
-    {SDL_GAMEPAD_BUTTON_SOUTH, PAD_A},        {SDL_GAMEPAD_BUTTON_EAST, PAD_B},
-    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_C},
-    {SDL_GAMEPAD_BUTTON_WEST, PAD_X},         {SDL_GAMEPAD_BUTTON_NORTH, PAD_Y},
-    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PAD_Z},
-};
+}  // namespace
 
-u16 read_input(SDL_Gamepad* pad) {
+std::string App::saves_dir() const {
+    std::filesystem::path p = u8_to_path(opt.save_dir);
+    if (p.is_relative()) p = u8_to_path(base_dir) / p;
+    return path_to_u8(p);
+}
+
+void App::show_toast(const std::string& msg, double seconds) {
+    toast = msg;
+    toast_until = SDL_GetTicksNS() + Uint64(seconds * 1e9);
+}
+
+// ---------------------------------------------------------------- renderer
+
+bool App::create_renderer() {
+    const char* want = cfg.renderer.empty() ? nullptr : cfg.renderer.c_str();
+    ren = SDL_CreateRenderer(win, want);
+    if (!ren && want) {
+        std::fprintf(stderr, "Renderer '%s' unavailable (%s); using automatic.\n", want, SDL_GetError());
+        show_toast(std::string("Renderer \"") + want + "\" is not available here; using automatic.", 5.0);
+        ren = SDL_CreateRenderer(win, nullptr);
+    }
+    if (!ren) {
+        std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_SetRenderVSync(ren, cfg.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED);
+    const char* name = SDL_GetRendererName(ren);
+    active_renderer = name ? name : "?";
+    tex_src = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, Vdp2::kMaxW, Vdp2::kMaxH);
+    up_w = up_h = sharp_w = sharp_h = 0;
+    ImGui_ImplSDL3_InitForSDLRenderer(win, ren);
+    ImGui_ImplSDLRenderer3_Init(ren);
+    return tex_src != nullptr;
+}
+
+void App::destroy_renderer() {
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    if (tex_src) SDL_DestroyTexture(tex_src);
+    if (tex_up) SDL_DestroyTexture(tex_up);
+    if (tex_sharp) SDL_DestroyTexture(tex_sharp);
+    tex_src = tex_up = tex_sharp = nullptr;
+    if (ren) SDL_DestroyRenderer(ren);
+    ren = nullptr;
+}
+
+void App::apply_window_size() {
+    if (cfg.fullscreen) {
+        SDL_SetWindowFullscreen(win, true);
+        return;
+    }
+    SDL_SetWindowFullscreen(win, false);
+    SDL_SetWindowSize(win, 320 * cfg.scale, 224 * cfg.scale);
+    SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
+
+void App::apply_audio_settings() {
+    if (audio) SDL_SetAudioStreamGain(audio, cfg.volume / 100.0f);
+    s.scsp.music_volume = cfg.music_volume * 256 / 100;
+    s.cd.speed_multiplier = cfg.cd_speed;
+}
+
+void App::apply_cheats() {
+    s.cheats.infinite_lives = cfg.cheat_lives;
+    s.cheats.infinite_health = cfg.cheat_health;
+    s.cheats.super_jump = cfg.cheat_jump;
+    s.cheats.jump_boost = cfg.jump_boost;
+}
+
+// ---------------------------------------------------------------- session
+
+bool App::boot_game() {
+    if (cfg.disc.empty()) {
+        boot_error = "Choose your Rayman disc image (.cue) first.";
+        return false;
+    }
+    std::string err;
+    if (!s.boot(cfg.disc, err)) {
+        boot_error = "Could not start the disc: " + err;
+        booted = false;
+        return false;
+    }
+    boot_error.clear();
+    if (s.game_id != "T-17701G")
+        show_toast("This disc is " + s.game_id + ", not Rayman (USA) T-17701G: it may not run, and cheats stay off.", 6.0);
+    apply_audio_settings();
+    apply_cheats();
+    if (audio) {
+        SDL_ClearAudioStream(audio);
+        SDL_ResumeAudioStreamDevice(audio);
+    }
+    booted = true;
+    menu_open = false;
+    session_start = SDL_GetTicksNS();
+    session_frames = 0;
+    cfg.save(cfg_path);
+    return true;
+}
+
+void App::end_session() {
+    if (booted && session_frames > 0) {
+        const double secs = double(SDL_GetTicksNS() - session_start) / 1e9;
+        std::time_t t = std::time(nullptr);
+        char buf[64];
+        std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", std::localtime(&t));
+        cfg.last_played = buf;
+        cfg.last_seconds = int(secs);
+        cfg.last_frames = (long long)session_frames;
+        cfg.last_fps = play_seconds > 0 ? double(session_frames) / play_seconds : 0.0;
+        cfg.save(cfg_path);
+    }
+    booted = false;
+    play_seconds = 0;
+    if (audio) {
+        SDL_PauseAudioStreamDevice(audio);
+        SDL_ClearAudioStream(audio);
+    }
+}
+
+void App::open_disc_dialog() {
+    if (dialog_open) return;
+    dialog_open = true;
+    static const SDL_DialogFileFilter filters[] = {{"Saturn disc image (CUE)", "cue"}};
+    static std::string start_dir;
+    start_dir.clear();
+    if (!cfg.disc.empty()) start_dir = path_to_u8(u8_to_path(cfg.disc).parent_path());
+    SDL_ShowOpenFileDialog(
+        [](void* ud, const char* const* list, int) {
+            auto* a = static_cast<App*>(ud);
+            std::lock_guard<std::mutex> lk(a->dialog_mtx);
+            a->dialog_result = (list && list[0]) ? list[0] : "";
+            a->dialog_done = true;
+        },
+        this, win, filters, 1, start_dir.empty() ? nullptr : start_dir.c_str(), false);
+}
+
+// ---------------------------------------------------------------- video
+
+void App::draw_game() {
+    const int w = s.vdp2.frame_w, h = s.vdp2.frame_h;
+    if (w <= 0 || h <= 0) return;
+    const SDL_Rect src_rect{0, 0, w, h};
+    SDL_UpdateTexture(tex_src, &src_rect, s.vdp2.frame.data(), Vdp2::kMaxW * 4);
+
+    int ow = 0, oh = 0;
+    SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
+    float ar = cfg.aspect == ASPECT_4_3 ? 4.0f / 3.0f : cfg.aspect == ASPECT_PIXEL ? float(w) / float(h) : float(ow) / float(oh);
+    float dw = float(ow), dh = float(oh);
+    if (cfg.aspect != ASPECT_STRETCH) {
+        dh = float(oh);
+        dw = dh * ar;
+        if (dw > ow) { dw = float(ow); dh = dw / ar; }
+        if (cfg.integer_scale) {
+            const int k = std::max(1, int(dh / h));
+            dh = float(k * h);
+            dw = dh * ar;
+            if (dw > ow) { dw = float(ow); }
+        }
+    }
+    const SDL_FRect dst{std::floor((ow - dw) / 2), std::floor((oh - dh) / 2), std::floor(dw), std::floor(dh)};
+    const SDL_FRect src{0, 0, float(w), float(h)};
+
+    int filter = cfg.filter;
+    if (w > 352 && filter >= FILTER_SCALE2X) filter = FILTER_SHARP_BILINEAR;  // hi-res modes: skip the CPU scalers
+
+    auto ensure = [&](SDL_Texture*& t, int& tw, int& th, int nw, int nh, SDL_TextureAccess acc) {
+        if (t && tw == nw && th == nh) return;
+        if (t) SDL_DestroyTexture(t);
+        t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, acc, nw, nh);
+        tw = nw;
+        th = nh;
+    };
+
+    switch (filter) {
+    case FILTER_NEAREST:
+    case FILTER_BILINEAR:
+        SDL_SetTextureScaleMode(tex_src, filter == FILTER_NEAREST ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+        SDL_RenderTexture(ren, tex_src, &src, &dst);
+        break;
+    case FILTER_SHARP_BILINEAR: {
+        // Integer nearest-neighbour prescale, then a linear stretch for the rest:
+        // crisp pixels without uneven pixel widths.
+        const int k = std::clamp(int(std::ceil(std::max(dw / w, dh / h))), 1, 8);
+        ensure(tex_sharp, sharp_w, sharp_h, w * k, h * k, SDL_TEXTUREACCESS_TARGET);
+        if (!tex_sharp) { SDL_RenderTexture(ren, tex_src, &src, &dst); break; }
+        SDL_SetTextureScaleMode(tex_src, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureScaleMode(tex_sharp, SDL_SCALEMODE_LINEAR);
+        SDL_SetRenderTarget(ren, tex_sharp);
+        SDL_RenderTexture(ren, tex_src, &src, nullptr);
+        SDL_SetRenderTarget(ren, nullptr);
+        SDL_RenderTexture(ren, tex_sharp, nullptr, &dst);
+        break;
+    }
+    default: {
+        const u32* frame = s.vdp2.frame.data();
+        int uw = w, uh = h;
+        if (filter == FILTER_SCALE3X) {
+            scale3x(frame, w, h, Vdp2::kMaxW, up_buf);
+            uw = w * 3; uh = h * 3;
+        } else {
+            scale2x(frame, w, h, Vdp2::kMaxW, up_buf);
+            uw = w * 2; uh = h * 2;
+            if (filter == FILTER_SCALE4X) {
+                scale2x(up_buf.data(), uw, uh, uw, up_buf2);
+                up_buf.swap(up_buf2);
+                uw *= 2; uh *= 2;
+            }
+        }
+        ensure(tex_up, up_w, up_h, uw, uh, SDL_TEXTUREACCESS_STREAMING);
+        if (!tex_up) break;
+        SDL_UpdateTexture(tex_up, nullptr, up_buf.data(), uw * 4);
+        SDL_SetTextureScaleMode(tex_up, SDL_SCALEMODE_LINEAR);
+        SDL_RenderTexture(ren, tex_up, nullptr, &dst);
+        break;
+    }
+    }
+
+    if (cfg.scanlines > 0) {
+        static std::vector<SDL_FRect> lines;
+        lines.clear();
+        const float lh = dst.h / float(h);
+        for (int y = 0; y < h; y++) lines.push_back({dst.x, dst.y + y * lh + lh * 0.5f, dst.w, lh * 0.5f});
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(ren, 0, 0, 0, Uint8(cfg.scanlines * 200 / 100));
+        SDL_RenderFillRects(ren, lines.data(), int(lines.size()));
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+    }
+}
+
+// ---------------------------------------------------------------- input
+
+namespace {
+
+u16 read_input(App& app) {
+    const Config& c = app.cfg;
     u16 b = 0;
     const bool* ks = SDL_GetKeyboardState(nullptr);
-    for (auto& k : kKeys)
-        if (ks[k.key]) b |= k.button;
-    if (pad) {
-        for (auto& p : kPad)
-            if (SDL_GetGamepadButton(pad, p.b)) b |= p.button;
-        const Sint16 lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-        const Sint16 ly = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-        if (lx < -12000) b |= PAD_LEFT;
-        if (lx > 12000) b |= PAD_RIGHT;
-        if (ly < -12000) b |= PAD_UP;
-        if (ly > 12000) b |= PAD_DOWN;
-        if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000) b |= PAD_L;
-        if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000) b |= PAD_R;
+    for (int a = 0; a < kSaturnActions; a++)
+        if (c.keys[a] > 0 && c.keys[a] < SDL_SCANCODE_COUNT && ks[c.keys[a]]) b |= action_pad_bit(a);
+    if (SDL_Gamepad* pad = app.pad) {
+        for (int a = 0; a < kSaturnActions; a++) {
+            const int p = c.pad[a];
+            bool down = false;
+            if (p == kPadLeftTrigger) down = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000;
+            else if (p == kPadRightTrigger) down = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000;
+            else if (p >= 0) down = SDL_GetGamepadButton(pad, SDL_GamepadButton(p));
+            if (down) b |= action_pad_bit(a);
+        }
+        if (c.stick_as_dpad) {
+            const int dz = c.deadzone * 32767 / 100;
+            const Sint16 lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
+            const Sint16 ly = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+            if (lx < -dz) b |= PAD_LEFT;
+            if (lx > dz) b |= PAD_RIGHT;
+            if (ly < -dz) b |= PAD_UP;
+            if (ly > dz) b |= PAD_DOWN;
+        }
     }
     // A Saturn pad cannot press opposite directions at once
     if ((b & (PAD_LEFT | PAD_RIGHT)) == (PAD_LEFT | PAD_RIGHT)) b &= ~(PAD_LEFT | PAD_RIGHT);
@@ -54,134 +282,248 @@ u16 read_input(SDL_Gamepad* pad) {
     return b;
 }
 
-}  // namespace
-
-bool pick_disc_dialog(std::string& out) {
-    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
-    struct State { std::atomic<int> done{0}; std::string path; } st;
-    static const SDL_DialogFileFilter filters[] = {{"Saturn disc image (CUE)", "cue"}};
-    SDL_ShowOpenFileDialog(
-        [](void* ud, const char* const* list, int) {
-            auto* s = static_cast<State*>(ud);
-            if (list && list[0]) s->path = list[0];
-            s->done = 1;
-        },
-        &st, nullptr, filters, 1, nullptr, false);
-    while (!st.done) {
-        SDL_Event e;
-        SDL_WaitEventTimeout(&e, 50);
+void set_menu(App& app, bool open) {
+    if (!app.booted) { app.menu_open = true; return; }
+    if (open == app.menu_open) return;
+    app.menu_open = open;
+    if (open) app.page = PAGE_HOME;
+    if (app.audio) {
+        if (open) SDL_PauseAudioStreamDevice(app.audio);
+        else SDL_ResumeAudioStreamDevice(app.audio);
     }
-    out = st.path;
-    return !out.empty();
 }
 
+}  // namespace
+
+// ---------------------------------------------------------------- main loop
+
 int run_sdl(Saturn& s, Options& opt) {
+    SDL_SetAppMetadata("ThunderMan", TM_VERSION, "io.github.ald3b4r4n.thunderman");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
-    std::string title = std::string("ThunderMan ") + TM_VERSION;
-    SDL_Window* win = SDL_CreateWindow(title.c_str(), 320 * opt.scale, 224 * opt.scale,
-                                       SDL_WINDOW_RESIZABLE | (opt.fullscreen ? SDL_WINDOW_FULLSCREEN : 0));
-    if (!win) { std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
-    SDL_Renderer* ren = SDL_CreateRenderer(win, nullptr);
-    if (!ren) { std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError()); return 1; }
-    SDL_Texture* tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, Vdp2::kMaxW, Vdp2::kMaxH);
-    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    App app(s, opt);
+    app.base_dir = opt.base_dir;
+    app.cfg_path = path_to_u8(u8_to_path(app.base_dir) / "thunderman.ini");
+    {
+        std::error_code ec;
+        if (std::filesystem::exists(u8_to_path(app.cfg_path), ec)) app.cfg.load(app.cfg_path);
+        else app.cfg.load("thunderman.ini");  // 0.3.x kept it in the working folder
+    }
+    if (!opt.cue.empty()) app.cfg.disc = opt.cue;
+    if (!app.cfg.disc.empty() && u8_to_path(app.cfg.disc).is_relative()) {
+        std::error_code ec;
+        app.cfg.disc = path_to_u8(std::filesystem::absolute(u8_to_path(app.cfg.disc), ec).lexically_normal());
+    }
+    if (opt.scale_set) app.cfg.scale = opt.scale;
+    if (opt.fullscreen) app.cfg.fullscreen = true;
+    s.backup_lib.set_path(path_to_u8(u8_to_path(app.saves_dir()) / "backup_internal.tmbk"));
+
+    const std::string title = std::string("ThunderMan ") + TM_VERSION;
+    app.win = SDL_CreateWindow(title.c_str(), 320 * app.cfg.scale, 224 * app.cfg.scale, SDL_WINDOW_RESIZABLE);
+    if (!app.win) { std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
+    SDL_SetWindowMinimumSize(app.win, 640, 448);
+    if (app.cfg.fullscreen) SDL_SetWindowFullscreen(app.win, true);
+
+    app.ui_init();
+    if (!app.create_renderer()) return 1;
 
     SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100};
-    SDL_AudioStream* audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (audio) SDL_ResumeAudioStreamDevice(audio);
+    app.audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    app.apply_audio_settings();
 
-    SDL_Gamepad* pad = nullptr;
-    bool running = true, fast = false;
-    const Uint64 frame_ns = 16683333;  // 59.94 Hz
+    if (opt.play && !app.cfg.disc.empty()) app.req_boot = true;
+
+    // Development hooks for UI screenshots (TM_UI_SHOT=file%d.bmp TM_UI_SHOT_AT=n,n
+    // TM_UI_PAGE=k TM_UI_MENU_AT=n TM_UI_EXIT_AT=n), counted in loop iterations.
+    auto env_int = [](const char* n, int d) { const char* v = std::getenv(n); return v ? std::atoi(v) : d; };
+    const char* shot_pattern = std::getenv("TM_UI_SHOT");
+    const std::string shot_at = std::getenv("TM_UI_SHOT_AT") ? std::getenv("TM_UI_SHOT_AT") : "";
+    const int menu_at = env_int("TM_UI_MENU_AT", -1), exit_at = env_int("TM_UI_EXIT_AT", -1);
+    app.page = std::clamp(env_int("TM_UI_PAGE", 0), 0, PAGE_COUNT - 1);
+    int loop_no = 0;
+
     Uint64 next = SDL_GetTicksNS();
     Uint64 fps_t0 = next;
     int fps_frames = 0;
     static s16 abuf[2048 * 2];
 
-    while (running) {
+    while (app.running) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (app.ui_capture_event(e)) continue;
+            ImGui_ImplSDL3_ProcessEvent(&e);
             switch (e.type) {
-            case SDL_EVENT_QUIT: running = false; break;
+            case SDL_EVENT_QUIT: app.running = false; break;
             case SDL_EVENT_GAMEPAD_ADDED:
-                if (!pad) pad = SDL_OpenGamepad(e.gdevice.which);
+                if (!app.pad) {
+                    app.pad = SDL_OpenGamepad(e.gdevice.which);
+                    if (app.pad) {
+                        const char* n = SDL_GetGamepadName(app.pad);
+                        app.show_toast(std::string("Controller connected: ") + (n ? n : "gamepad"));
+                    }
+                }
                 break;
             case SDL_EVENT_GAMEPAD_REMOVED:
-                if (pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = nullptr; }
+                if (app.pad && SDL_GetGamepadID(app.pad) == e.gdevice.which) {
+                    SDL_CloseGamepad(app.pad);
+                    app.pad = nullptr;
+                    app.show_toast("Controller disconnected");
+                    if (app.booted) set_menu(app, true);
+                }
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (e.key.scancode == SDL_SCANCODE_ESCAPE) running = false;
+                if (e.key.repeat) break;
                 if (e.key.scancode == SDL_SCANCODE_F11 ||
-                    (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))
-                    SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
-                if (e.key.scancode == SDL_SCANCODE_TAB) fast = true;
+                    (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))) {
+                    app.cfg.fullscreen = !app.cfg.fullscreen;
+                    app.req_window_size = true;
+                } else if (int(e.key.scancode) == app.cfg.keys[ACT_MENU]) {
+                    set_menu(app, !app.menu_open);
+                } else if (int(e.key.scancode) == app.cfg.keys[ACT_FAST_FORWARD]) {
+                    app.fast = true;
+                }
                 break;
             case SDL_EVENT_KEY_UP:
-                if (e.key.scancode == SDL_SCANCODE_TAB) fast = false;
+                if (int(e.key.scancode) == app.cfg.keys[ACT_FAST_FORWARD]) app.fast = false;
+                break;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                if (int(e.gbutton.button) == app.cfg.pad[ACT_MENU]) set_menu(app, !app.menu_open);
+                else if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = true;
+                break;
+            case SDL_EVENT_GAMEPAD_BUTTON_UP:
+                if (int(e.gbutton.button) == app.cfg.pad[ACT_FAST_FORWARD]) app.fast = false;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                app.fast = false;
                 break;
             }
         }
 
-        s.smpc.pad[0] = read_input(pad);
-        s.run_frame();
-        if (!s.msh2.enabled) {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThunderMan",
-                                     "The emulated CPU stopped (see the console log for details).", win);
-            break;
-        }
-
-        // SCSP output (sound CPU + CD-DA mix). The emulator and the sound card
-        // run on different clocks, so nudge the playback rate (+-0.5%) to keep
-        // about four frames of audio queued: no drops, no underruns.
-        if (audio) {
-            constexpr int kTarget = 4 * 736 * 4;  // bytes
-            size_t n;
-            while ((n = s.scsp.pull_audio(abuf, 2048)) != 0) {
-                if (!fast || SDL_GetAudioStreamQueued(audio) < kTarget * 2)
-                    SDL_PutAudioStreamData(audio, abuf, int(n * 4));
+        // Requests from the UI
+        {
+            std::lock_guard<std::mutex> lk(app.dialog_mtx);
+            if (app.dialog_done) {
+                app.dialog_done = app.dialog_open = false;
+                if (!app.dialog_result.empty()) {
+                    app.cfg.disc = app.dialog_result;
+                    app.cfg.save(app.cfg_path);
+                    app.boot_error.clear();
+                    if (app.booted) app.show_toast("Disc changed. Use Reset to start it.");
+                }
             }
-            const int q = SDL_GetAudioStreamQueued(audio);
-            const float err = float(q - kTarget) / float(kTarget);
-            SDL_SetAudioStreamFrequencyRatio(audio, 1.0f + std::clamp(err, -1.0f, 1.0f) * 0.005f);
-        } else {
-            while (s.scsp.pull_audio(abuf, 2048)) {}
+        }
+        if (app.req_renderer) {
+            app.req_renderer = false;
+            app.destroy_renderer();
+            if (!app.create_renderer()) { app.running = false; break; }
+            app.cfg.save(app.cfg_path);
+        }
+        if (app.req_window_size) {
+            app.req_window_size = false;
+            app.apply_window_size();
+            app.cfg.save(app.cfg_path);
+        }
+        if (app.req_quit_game) {
+            app.req_quit_game = false;
+            app.end_session();
+            app.menu_open = true;
+            app.page = PAGE_HOME;
+        }
+        if (app.req_boot) {
+            app.req_boot = false;
+            if (app.booted) app.end_session();
+            app.boot_game();
         }
 
-        // Video
-        const int w = s.vdp2.frame_w, h = s.vdp2.frame_h;
-        SDL_UpdateTexture(tex, nullptr, s.vdp2.frame.data(), Vdp2::kMaxW * 4);
-        SDL_SetRenderLogicalPresentation(ren, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-        SDL_RenderClear(ren);
-        SDL_FRect src{0, 0, float(w), float(h)};
-        SDL_RenderTexture(ren, tex, &src, nullptr);
-        SDL_RenderPresent(ren);
+        // Emulation
+        const bool emulate = app.booted && !app.menu_open;
+        const Uint64 frame_t0 = SDL_GetTicksNS();
+        if (emulate) {
+            app.apply_cheats();
+            s.smpc.pad[0] = read_input(app);
+            s.run_frame();
+            app.session_frames++;
+            if (!s.msh2.enabled) {
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThunderMan",
+                                         "The emulated CPU stopped (see the console log for details).", app.win);
+                app.end_session();
+                app.menu_open = true;
+            }
+            // SCSP output (sound CPU + CD-DA mix). The emulator and the sound card
+            // run on different clocks, so nudge the playback rate (+-0.5%) to keep
+            // about four frames of audio queued: no drops, no underruns.
+            if (app.audio) {
+                constexpr int kTarget = 4 * 736 * 4;  // bytes
+                size_t n;
+                while ((n = s.scsp.pull_audio(abuf, 2048)) != 0) {
+                    if (!app.fast || SDL_GetAudioStreamQueued(app.audio) < kTarget * 2)
+                        SDL_PutAudioStreamData(app.audio, abuf, int(n * 4));
+                }
+                const int q = SDL_GetAudioStreamQueued(app.audio);
+                const float err = float(q - kTarget) / float(kTarget);
+                SDL_SetAudioStreamFrequencyRatio(app.audio, 1.0f + std::clamp(err, -1.0f, 1.0f) * 0.005f);
+            } else {
+                while (s.scsp.pull_audio(abuf, 2048)) {}
+            }
+        }
 
-        // Pacing
-        fps_frames++;
+        // Video: game frame (frozen while the menu is open), then the UI on top
+        SDL_SetRenderDrawColor(app.ren, 0, 0, 0, 255);
+        SDL_RenderClear(app.ren);
+        if (app.booted) app.draw_game();
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+        app.ui_frame();
+        ImGui::Render();
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), app.ren);
+        loop_no++;
+        if (shot_pattern && ("," + shot_at + ",").find("," + std::to_string(loop_no) + ",") != std::string::npos) {
+            if (SDL_Surface* sf = SDL_RenderReadPixels(app.ren, nullptr)) {
+                char path[1024];
+                std::snprintf(path, sizeof(path), shot_pattern, loop_no);
+                SDL_SaveBMP(sf, path);
+                SDL_DestroySurface(sf);
+            }
+        }
+        if (loop_no == menu_at) { set_menu(app, true); app.page = std::clamp(env_int("TM_UI_PAGE", 0), 0, PAGE_COUNT - 1); }
+        if (loop_no == env_int("TM_UI_RESET_AT", -1)) app.req_boot = true;
+        if (loop_no == exit_at) app.running = false;
+        SDL_RenderPresent(app.ren);
+
+        // Pacing and statistics
         Uint64 now = SDL_GetTicksNS();
+        if (emulate) {
+            app.play_seconds += double(now - frame_t0) / 1e9;  // refined below with the sleep
+            fps_frames++;
+        }
         if (now - fps_t0 >= 1000000000ull) {
-            std::string t = title + "  -  " + std::to_string(int(fps_frames * 1e9 / double(now - fps_t0))) + " fps";
-            SDL_SetWindowTitle(win, t.c_str());
+            app.fps = fps_frames * 1e9 / double(now - fps_t0);
+            std::string t = title;
+            if (app.booted) t += "  -  " + std::to_string(int(app.fps + 0.5)) + " fps";
+            SDL_SetWindowTitle(app.win, t.c_str());
             fps_t0 = now;
             fps_frames = 0;
         }
-        if (!fast) {
-            next += frame_ns;
+        if (!(app.fast && emulate)) {
+            next += kFrameNs;
             if (now < next) SDL_DelayPrecise(next - now);
-            else if (now - next > frame_ns * 4) next = now;
+            else if (now - next > kFrameNs * 4) next = now;
         } else {
             next = SDL_GetTicksNS();
         }
+        if (emulate) app.play_seconds += double(SDL_GetTicksNS() - now) / 1e9;
     }
-    if (pad) SDL_CloseGamepad(pad);
-    if (audio) SDL_DestroyAudioStream(audio);
-    SDL_DestroyTexture(tex);
-    SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
+
+    app.end_session();
+    app.cfg.save(app.cfg_path);
+    if (app.pad) SDL_CloseGamepad(app.pad);
+    if (app.audio) SDL_DestroyAudioStream(app.audio);
+    app.destroy_renderer();
+    app.ui_shutdown();
+    SDL_DestroyWindow(app.win);
     SDL_Quit();
     return 0;
 }

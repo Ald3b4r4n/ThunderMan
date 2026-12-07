@@ -44,6 +44,8 @@ bool Saturn::boot(const std::string& cue_path, std::string& err) {
     cd.reset();
     hle.install();
     if (!hle.boot(err)) return false;
+    cheats.reset();
+    cheats.active = game_id == "T-17701G";
     frame_count = 0;
     return true;
 }
@@ -95,6 +97,7 @@ void Saturn::run_frame() {
         audio_acc -= samples;
         scsp.run_samples(samples);
     }
+    cheats.apply(bus);
     frame_count++;
 }
 

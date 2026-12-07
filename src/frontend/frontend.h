@@ -17,10 +17,12 @@ struct Options {
     std::string dump_audio;        // headless: write the SCSP output to a WAV file
     double cd_speed = 1.0;
     int scale = 3;
+    bool scale_set = false;        // --scale given
     bool fullscreen = false;
+    bool play = false;             // --play: skip the launcher
+    std::string base_dir;          // folder of the executable (UTF-8)
 };
 
 int run_sdl(Saturn& s, Options& opt);
-bool pick_disc_dialog(std::string& out);
 
 }  // namespace thunder

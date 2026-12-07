@@ -16,7 +16,6 @@ public:
     // fn: 0 SelPart, 1 Format, 2 Stat, 3 Write, 4 Read, 5 Delete, 6 Dir, 7 Verify, 8 GetDate, 9 SetDate
     void call(Sh2& cpu, int fn);
 
-private:
     struct Entry {
         std::string name;     // up to 11 chars
         u8 comment[11]{};
@@ -25,6 +24,15 @@ private:
         std::vector<u8> data;
     };
     static constexpr u32 kTotalBlocks = 512, kBlockSize = 64;
+
+    // Frontend access (Saves page)
+    const std::vector<Entry>& entries() const { return entries_; }
+    const std::string& path() const { return path_; }
+    u32 blocks_used() const { return used_blocks(); }
+    bool remove(const std::string& name);
+    void reload() { load(); }
+
+private:
 
     void load();
     void save() const;

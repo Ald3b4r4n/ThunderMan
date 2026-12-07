@@ -49,6 +49,7 @@ public:
     u64 samples_generated = 0;
     u64 cdda_frames = 0, cdda_underruns = 0;
     u64 key_ons = 0;
+    int music_volume = 256;  // CD-DA (music) level, 0..256; set by the frontend
     int dsp_program_steps() const { return dsp_.last_step + 1; }
 
 private:

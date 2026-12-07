@@ -49,6 +49,14 @@ void BackupLib::load() {
     }
 }
 
+bool BackupLib::remove(const std::string& name) {
+    auto it = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.name == name; });
+    if (it == entries_.end()) return false;
+    entries_.erase(it);
+    save();
+    return true;
+}
+
 void BackupLib::save() const {
     if (path_.empty()) return;
     std::error_code ec;

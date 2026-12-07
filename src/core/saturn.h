@@ -3,6 +3,7 @@
 #include "core/backup.h"
 #include "core/bus.h"
 #include "core/cdblock.h"
+#include "core/cheats.h"
 #include "core/disc.h"
 #include "core/hle_bios.h"
 #include "core/scsp.h"
@@ -43,6 +44,7 @@ struct Saturn {
     CdBlock cd;
     HleBios hle;
     BackupLib backup_lib;
+    Cheats cheats;
 
     u64 frame_count = 0;
     double audio_acc = 0.0;  // fractional SCSP samples owed

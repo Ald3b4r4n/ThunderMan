@@ -475,6 +475,8 @@ void Scsp::run_samples(int samples) {
     size_t got = cd_primed_ ? s_.cd.pull_cdda(cd, size_t(samples)) : 0;
     static const bool mute_cd = std::getenv("TM_MUTE_CDDA") != nullptr;  // debugging aid
     if (mute_cd) got = 0;
+    if (music_volume < 256)
+        for (size_t i = 0; i < got * 2; i++) cd[i] = s16((s32(cd[i]) * music_volume) >> 8);
     if (cd_primed_ && got < size_t(samples)) cdda_underruns++;
     cdda_frames += got;
 

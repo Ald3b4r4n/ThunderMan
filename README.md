@@ -14,7 +14,8 @@ high-level replacement for the BIOS. No BIOS image is needed.
 
 ## Status
 
-**Pre-alpha. Not playable yet.** Development is tracked in [CHANGELOG.md](CHANGELOG.md).
+**Alpha.** The opening of the game plays well; later levels are still being tested.
+Development is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 | Component | State |
 |---|---|
@@ -27,7 +28,9 @@ high-level replacement for the BIOS. No BIOS image is needed.
 | VDP2: NBG0-3 cell/bitmap, scroll/zoom, line scroll, priorities, colour calc/offset | done (software) |
 | 68EC000 sound CPU (Musashi) + SCSP synthesis, effect DSP, CD-DA mix | done |
 | VDP2 rotation layers, windows | planned |
-| Enhancements: widescreen, high-resolution rendering, input remapping UI | planned |
+| Launcher / in-game menu, input remapping, Xbox controllers, cheats, saves manager | done |
+| Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
+| Enhancements: widescreen, high-resolution rendering, save states | planned |
 
 Current progress: the game boots, plays its menus and the world map, and runs the
 first level with music, sound and graphics. Only the opening of the game has been
@@ -36,32 +39,46 @@ tested so far.
 ## Usage
 
 1. Download `ThunderMan-x.y.z-windows-x64.zip` from [Releases](../../releases) and extract it.
-2. Run `ThunderMan.exe` and choose the game's `.cue` file (it is remembered in
-   `thunderman.ini`), or pass it on the command line:
+2. Run `ThunderMan.exe`. On **Home**, click *Choose disc...* and pick the game's
+   `.cue` file (it is remembered), then press **Play**.
+3. During play, **Esc** (keyboard) or **View** (Xbox controller) opens the menu and
+   pauses the game. Press it again, or choose Resume, to go back.
 
-```
-ThunderMan.exe "D:\Games\Rayman (USA)\Rayman (USA) (R2).cue"
-```
+Menu pages:
 
-Options: `--scale N`, `--fullscreen`, `--cd-speed X` (faster loading), `--saves DIR`,
-`--headless N` (diagnostics), `--log cd,hle,...`.
+| Page | What it does |
+|---|---|
+| Home | Disc image, last session, Play / Resume / Reset / Quit game, quick filter choice |
+| Settings | Window size, fullscreen, renderer (Vulkan by default), VSync, FPS counter, upscaling filter, aspect ratio, integer scaling, scanlines, volume, music volume, CD speed |
+| Controls | Rebind every button for keyboard and controller, stick dead zone |
+| Saves | Saves in the internal backup memory: delete, back up, restore |
+| Cheats | Infinite lives, infinite health, super jump |
 
-### Controls
+Settings live in `thunderman.ini` and saves in `saves\` next to `ThunderMan.exe`.
 
-| Saturn | Keyboard | Gamepad |
-|---|---|---|
-| D-pad | Arrow keys | D-pad / left stick |
-| A / B / C | Z / X / C | South / East / Right shoulder |
-| X / Y / Z | A / S / D | West / North / Left shoulder |
-| L / R | Q / W | Left / right trigger |
-| Start | Enter | Start |
+Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
+[--cd-speed X] [--saves DIR] [--headless N] [--log cd,hle,...]`.
 
-F11 or Alt+Enter toggles fullscreen, Tab fast-forwards and Esc quits.
+### Default controls
+
+| Saturn | In Rayman | Keyboard | Xbox controller |
+|---|---|---|---|
+| D-pad | Move | Arrow keys | D-pad / left stick |
+| C | Jump | C | A |
+| A | Punch | Z | X |
+| B | | X | B |
+| X / Y / Z | | A / S / D | LT / Y / RT |
+| L / R | | Q / W | LB / RB |
+| Start | Pause | Enter | Menu |
+| *Menu* | ThunderMan menu | Esc | View |
+| *Fast forward* | | Tab (hold) | Right stick press (hold) |
+
+F11 or Alt+Enter toggles fullscreen.
 
 ## Building
 
-Requirements: Visual Studio 2022 or newer (MSVC), CMake 3.24+, Ninja. SDL3 is fetched
-automatically.
+Requirements: Visual Studio 2022 or newer (MSVC), CMake 3.24+, Ninja. SDL3, Dear ImGui
+and Musashi are fetched automatically.
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -88,7 +105,8 @@ MIT for the ThunderMan source code. See [LICENSE](LICENSE).
 
 ## Third-party software
 
-ThunderMan links [SDL3](https://github.com/libsdl-org/SDL) (zlib licence) and the
+ThunderMan links [SDL3](https://github.com/libsdl-org/SDL) (zlib licence),
+[Dear ImGui](https://github.com/ocornut/imgui) (MIT licence) and the
 [Musashi](https://github.com/kstenerud/Musashi) 68000 core (MIT licence, includes
 SoftFloat). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the release zip
 includes their original licence files in `licenses/`.

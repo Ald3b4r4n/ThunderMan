@@ -32,23 +32,20 @@ static void usage() {
         "  --cd-speed X        CD read speed multiplier (default 1 = real 2x drive)\n"
         "  --scale N           window scale (default 3)\n"
         "  --fullscreen        start in fullscreen\n"
+        "  --play              skip the launcher and start the game at once\n"
         "  --saves DIR         directory for backup memory (default: saves)\n",
         TM_VERSION);
 }
 
-static std::string config_path() { return "thunderman.ini"; }
-
-static std::string load_last_disc() {
-    std::ifstream f(config_path());
-    std::string line;
-    while (std::getline(f, line))
-        if (line.rfind("disc=", 0) == 0) return line.substr(5);
+// Headless runs reuse the disc last chosen in the launcher (thunderman.ini).
+static std::string load_last_disc(const std::string& base_dir) {
+    for (auto p : {u8_to_path(base_dir) / "thunderman.ini", std::filesystem::path("thunderman.ini")}) {
+        std::ifstream f(p);
+        std::string line;
+        while (std::getline(f, line))
+            if (line.rfind("disc=", 0) == 0 && line.size() > 5) return line.substr(5);
+    }
     return {};
-}
-
-static void save_last_disc(const std::string& cue) {
-    std::ofstream f(config_path(), std::ios::trunc);
-    f << "disc=" << cue << "\n";
 }
 
 
@@ -114,7 +111,8 @@ int main(int argc, char** argv) {
         else if (a == "--dump-audio") opt.dump_audio = next();
         else if (a == "--dump-frame") opt.dump_frame = next();
         else if (a == "--cd-speed") opt.cd_speed = std::atof(next().c_str());
-        else if (a == "--scale") opt.scale = std::max(1, std::atoi(next().c_str()));
+        else if (a == "--scale") { opt.scale = std::max(1, std::atoi(next().c_str())); opt.scale_set = true; }
+        else if (a == "--play") opt.play = true;
         else if (a == "--fullscreen") opt.fullscreen = true;
         else if (a == "--saves") opt.save_dir = next();
         else if (a == "--log") {
@@ -126,16 +124,20 @@ int main(int argc, char** argv) {
         else { usage(); return 2; }
     }
 
-    if (opt.cue.empty()) opt.cue = load_last_disc();
-#if defined(TM_WITH_SDL)
-    if (opt.cue.empty() && opt.headless_frames < 0 && !pick_disc_dialog(opt.cue)) {
-        std::fprintf(stderr, "No disc selected.\n");
-        return 1;
+    {
+        std::error_code ec;
+        auto exe = std::filesystem::absolute(u8_to_path(argc > 0 ? argv[0] : "ThunderMan.exe"), ec);
+        opt.base_dir = path_to_u8(exe.parent_path());
     }
-#endif
-    if (opt.cue.empty()) { usage(); return 2; }
 
     auto sat = std::make_unique<Saturn>();
+#if defined(TM_WITH_SDL)
+    // Windowed: the launcher picks the disc and boots it.
+    if (opt.headless_frames < 0) return run_sdl(*sat, opt);
+#endif
+
+    if (opt.cue.empty()) opt.cue = load_last_disc(opt.base_dir);
+    if (opt.cue.empty()) { usage(); return 2; }
     sat->cd.speed_multiplier = opt.cd_speed;
     sat->backup_lib.set_path(path_to_u8(u8_to_path(opt.save_dir) / "backup_internal.tmbk"));
     std::string err;
@@ -146,9 +148,14 @@ int main(int argc, char** argv) {
     if (sat->game_id != "T-17701G") {
         std::fprintf(stderr, "Warning: disc '%s' is not Rayman (USA) T-17701G; it may not run.\n", sat->game_id.c_str());
     }
-    save_last_disc(opt.cue);
 
     if (opt.headless_frames >= 0) {
+        if (const char* c = std::getenv("TM_CHEATS")) {  // e.g. lives,health,jump
+            const std::string cs = c;
+            sat->cheats.infinite_lives = cs.find("lives") != std::string::npos;
+            sat->cheats.infinite_health = cs.find("health") != std::string::npos;
+            sat->cheats.super_jump = cs.find("jump") != std::string::npos;
+        }
         auto t0 = std::chrono::steady_clock::now();
         const auto script = parse_input_script(opt.input_script);
         std::vector<s16> audio_rec;
@@ -169,8 +176,15 @@ int main(int argc, char** argv) {
                 while ((n = sat->scsp.pull_audio(abuf, 2048)) != 0)
                     if (!opt.dump_audio.empty()) audio_rec.insert(audio_rec.end(), abuf, abuf + n * 2);
             }
-            if (!opt.dump_frame.empty() && std::find(dumps.begin(), dumps.end(), f + 1) != dumps.end())
-                write_ppm(*sat, frame_path(opt.dump_frame, f + 1));
+            if (std::find(dumps.begin(), dumps.end(), f + 1) != dumps.end()) {
+                if (!opt.dump_frame.empty()) write_ppm(*sat, frame_path(opt.dump_frame, f + 1));
+                if (const char* wf = std::getenv("TM_DUMP_WRAM")) {  // high work RAM, for cheat research
+                    std::vector<u8> ram(0x100000);
+                    for (u32 i = 0; i < 0x100000; i++) ram[i] = sat->bus.read8(0x06000000 + i);
+                    std::ofstream o(u8_to_path(frame_path(wf, f + 1)), std::ios::binary);
+                    o.write(reinterpret_cast<const char*>(ram.data()), std::streamsize(ram.size()));
+                }
+            }
             if (!sat->msh2.enabled) { std::fprintf(stderr, "master CPU halted at frame %d\n", f); break; }
         }
         double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -223,10 +237,6 @@ int main(int argc, char** argv) {
         if (!opt.dump_frame.empty() && dumps.empty()) write_ppm(*sat, frame_path(opt.dump_frame, int(sat->frame_count)));
         return 0;
     }
-#if defined(TM_WITH_SDL)
-    return run_sdl(*sat, opt);
-#else
     std::fprintf(stderr, "Built without SDL; use --headless.\n");
     return 1;
-#endif
 }
