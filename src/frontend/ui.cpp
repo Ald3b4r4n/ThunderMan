@@ -1642,6 +1642,7 @@ void cage_panel(App& app, const LevelMap& m) {
     ImGui::Dummy(ImVec2(lv->cages.size() * (2 * r + 4 * s), 2 * r));
     ImGui::SameLine(0, 8 * s);
     char buf[160];
+    open = std::max(open, lv->opened);  // the game's own count, if it is ahead
     if (ct.known) std::snprintf(buf, sizeof(buf), "%s: %d of %d cages opened", lv->name, open, int(lv->cages.size()));
     else std::snprintf(buf, sizeof(buf), "%s: %d cages", lv->name, int(lv->cages.size()));
     ImGui::PushFont(app.font_bold, 15.0f);
@@ -1980,7 +1981,7 @@ void page_map(App& app) {
     if (app.booted) {
         app.mapper.try_full(app.s);
         app.mapper.cages.scan(app.s.disc);
-        app.mapper.cages.update(app.s);
+        app.mapper.cages.update(app.s, app.mapper.in_level ? app.mapper.level : std::string());
     }
     static int tab = 0;
     static const char* const kTabs[] = {"Level map", "World map"};
@@ -2650,7 +2651,7 @@ void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     if (app.s.frame_count >= app.mini_cage_frame + 30 || app.s.frame_count < app.mini_cage_frame) {
         app.mini_cage_frame = app.s.frame_count;
         ct.scan(app.s.disc);
-        ct.update(app.s);
+        ct.update(app.s, mp.level);
     }
 
     // Size: a share of the picture's width, at most 45% of its height. A map too long

@@ -98,7 +98,8 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
   map on it). Cages are marked on the map: closed ones pulse in yellow, opened ones
   have a green tick. The world map shows the count for every level and every map.
   Where the cages are comes from the disc's level files; which are opened, from the
-  game's own memory.
+  game's own memory: the cage objects of the map being played (so a cage shows as
+  opened the moment it breaks) and the bits the game keeps for every map.
 - While you play, a **minimap** in the top right corner of the picture shows the
   whole map with Rayman moving on it live, the part of the level on screen and the
   map's cages, with the level's cage count under it. A long level shows the part

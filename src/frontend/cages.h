@@ -48,7 +48,10 @@ struct CageTracker {
 
     CageTracker();
     void scan(Disc& disc);          // once per disc
-    void update(Saturn& s);         // refresh which cages are open
+    // Refresh which cages are open. `live_map`: the map being played ("" outside
+    // levels), whose cages are also read from the game's objects, so a cage broken
+    // a moment ago shows at once.
+    void update(Saturn& s, const std::string& live_map);
     void clear_progress();
     const CageLevel* level_of(const std::string& map_id) const;
     int total_cages() const;

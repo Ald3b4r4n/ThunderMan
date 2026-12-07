@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.2 - 2026-12-07
+
+Cages opened a moment ago.
+
+- A cage broken in the map being played now shows as opened at once, on the map
+  page, its chips and the minimap. The tracker read only the bits the game keeps per
+  map, which did not show a cage just broken; it now also reads the cage objects of
+  the current map (a broken cage has no hit points left and comes back broken).
+- The level's count is the larger of the game's own counter and the cages seen open.
+
 ## 1.3.1 - 2026-12-07
 
 The map page on a phone.

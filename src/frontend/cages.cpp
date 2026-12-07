@@ -16,6 +16,8 @@ constexpr u32 kWorldInfo = 0x0608F900;    // t_world_info[24], 20 bytes each
 constexpr u32 kWorldInfoSize = 20;
 constexpr u32 kMapsPerWorld = 0x0608F234; // nb_levels_in_world[8]
 constexpr u32 kBonusBits = 0x060AC2C0;    // save_zone: 32 bytes (256 object bits) per map
+constexpr u32 kLevelObjects = 0x060A4C20; // the map's object list: pointer, then the count (byte)
+constexpr u32 kLevelCount = 0x060A4C24;
 
 constexpr int kTypeCage = 58;             // object type of a cage
 constexpr int kTypePhoto = 21;            // the photographer: touching him sets the checkpoint
@@ -158,7 +160,7 @@ void CageTracker::clear_progress() {
     }
 }
 
-void CageTracker::update(Saturn& s) {
+void CageTracker::update(Saturn& s, const std::string& live_map) {
     // The tables are the game's own: check they look right before trusting them.
     int world_maps[7] = {};
     for (int w = 1; w <= 6; w++) {
@@ -182,6 +184,32 @@ void CageTracker::update(Saturn& s) {
             const u32 a = kBonusBits + world_off + u32(m - 1) * 32 + u32(c.index >> 3);
             c.open = (s.bus.read8(a) & (0x80 >> (c.index & 7))) != 0;
         }
+    }
+
+    // The map being played: its object list holds the cages themselves (same order
+    // as the file, id = place in the list). A broken one has no hit points left and
+    // the "broken" state as the one it comes back in (init_sub_etat 8).
+    if (!live_map.empty()) {
+        const u32 ptr = (u32(s.bus.read8(kLevelObjects)) << 24) | (u32(s.bus.read8(kLevelObjects + 1)) << 16) |
+                        (u32(s.bus.read8(kLevelObjects + 2)) << 8) | s.bus.read8(kLevelObjects + 3);
+        const int count = s.bus.read8(kLevelCount);
+        const bool ptr_ok = (ptr >= 0x00200000 && ptr < 0x00300000) || (ptr >= 0x06000000 && ptr < 0x06100000);
+        for (CageLevel& lv : levels) {
+            if (!ptr_ok || !lv.contains(live_map)) continue;
+            for (Cage& c : lv.cages) {
+                if (c.map != live_map || c.index >= count) continue;
+                const u32 o = ptr + u32(c.index) * kObjSize;
+                const int id = s16((s.bus.read8(o + 0x20) << 8) | s.bus.read8(o + 0x21));
+                if (s.bus.read8(o + 0x63) != kTypeCage || id != c.index) continue;
+                if (s.bus.read8(o + 0x60) == 0 || s.bus.read8(o + 0x59) == 8) c.open = true;
+            }
+        }
+    }
+    // The count shown is the larger of the game's own counter and the cages seen open
+    for (CageLevel& lv : levels) {
+        int n = 0;
+        for (const Cage& c : lv.cages) n += c.open;
+        lv.opened = std::max(lv.opened, n);
     }
 }
 
