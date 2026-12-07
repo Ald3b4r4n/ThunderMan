@@ -161,6 +161,7 @@ void App::apply_cheats() {
     s.cheats.all_powers = cfg.cheat_powers;
     s.cheats.double_jump = cfg.cheat_double_jump;
     s.cheats.infinite_heli = cfg.cheat_heli;
+    s.cheats.heli_pct = cfg.heli_pct;
     s.cheats.golden_fist = cfg.cheat_gold_fist;
 }
 

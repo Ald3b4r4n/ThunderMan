@@ -52,16 +52,45 @@ void Cheats::apply(Bus& bus, u16 pad) {
 
     const u8 sub = bus.read8(kRaySubState);
     const bool heli = bus.read8(kRayMainState) == 2 && sub >= 3 && sub <= 5;
+    const s16 vy_now = s16(bus.read16(kRayVy));
     if (infinite_heli) {
         if (heli) {
             // The helicopter sinks Rayman a pixel a frame on its own. Hold his
-            // height instead; Up climbs, Down sinks faster.
+            // height instead; Up climbs, Down sinks faster, both at heli_pct.
+            const int pct = std::clamp(heli_pct, 100, 300);
             const s16 y = s16(bus.read16(kRayY));
-            if (heli_y_ == kNoHeli) heli_y_ = y;
-            if (pad & PAD_UP) heli_y_ = s16(heli_y_ - 2);
-            else if (pad & PAD_DOWN) heli_y_ = s16(heli_y_ + 3);
+            if (heli_y_ == kNoHeli) {
+                heli_y_ = y;
+                heli_frac_ = 0;
+                heli_xfrac_ = 0;
+                // Started while still going up: the jump keeps its rise (the game
+                // would stop it dead), slowing down like a jump does.
+                rise_q_ = prev_vy_ < 0 ? prev_vy_ * 4 : 0;
+            }
+            int dy100 = 0;  // this frame's move, 1/100 px
+            if (rise_q_ < 0) {
+                dy100 += rise_q_ * 25;
+                rise_q_ = std::min(0, rise_q_ + 1);
+            }
+            if (pad & PAD_UP) dy100 -= 2 * pct;
+            else if (pad & PAD_DOWN) dy100 += 3 * pct;
+            heli_frac_ += dy100;
+            const int whole = heli_frac_ / 100;  // toward zero; the rest waits for the next frame
+            heli_frac_ -= whole * 100;
+            heli_y_ = s16(std::max(int(kRayTopY), heli_y_ + whole));
             if (y > heli_y_) bus.write16(kRayY, u16(heli_y_));
             else heli_y_ = y;  // something pushed him up (a ceiling, a bounce): follow
+            // Faster sideways: the game moves him by its speed (2 px a frame);
+            // add the rest of heli_pct on top.
+            const s16 vx = s16(bus.read16(kRayVx));
+            if (vx != 0 && pct > 100) {
+                heli_xfrac_ += vx * (pct - 100);
+                const int wx = heli_xfrac_ / 100;
+                heli_xfrac_ -= wx * 100;
+                if (wx) bus.write16(kRayX, u16(s16(bus.read16(kRayX)) + wx));
+            } else {
+                heli_xfrac_ = 0;
+            }
             // The game gives the helicopter 50 frames (a countdown that it sets to
             // -1 when the time is up). Keep it full.
             const s16 t = s16(bus.read16(kHeliTimer));
@@ -72,6 +101,7 @@ void Cheats::apply(Bus& bus, u16 pad) {
     } else {
         heli_y_ = kNoHeli;
     }
+    prev_vy_ = vy_now;
 
     if (all_powers) {
         // Rayman's power bits (the game's RayEvts). Set them every frame so the

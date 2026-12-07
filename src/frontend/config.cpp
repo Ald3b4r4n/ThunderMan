@@ -155,6 +155,7 @@ void Config::load(const std::string& path) {
     get_b("cheat_powers", cheat_powers);
     get_b("cheat_double_jump", cheat_double_jump);
     get_b("cheat_heli", cheat_heli);
+    get_i("heli_pct", heli_pct, 100, 300);
     get_b("cheat_gold_fist", cheat_gold_fist);
     get_i("fsr_sharpness", fsr_sharpness, 0, 100);
     get_i("crt_mask", crt_mask, 0, 100);
@@ -199,7 +200,7 @@ void Config::save(const std::string& path) const {
         f << "touch_off_" << touch_element_key(e) << "=" << touch_off[e][0] << "," << touch_off[e][1] << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";
     f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
-    f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\ncheat_gold_fist=" << cheat_gold_fist
+    f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\nheli_pct=" << heli_pct << "\ncheat_gold_fist=" << cheat_gold_fist
       << "\n";
     f << "state_slot=" << state_slot << "\nauto_state=" << auto_state << "\n";
     f << "last_played=" << last_played << "\nlast_seconds=" << last_seconds << "\n";

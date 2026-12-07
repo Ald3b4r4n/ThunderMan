@@ -20,13 +20,21 @@ struct Cheats {
     bool double_jump = false;      // a second jump in the air
     bool all_powers = false;       // every Betilla power, kept for good
     bool infinite_heli = false;    // the helicopter hovers: no falling, Up climbs
+    int heli_pct = 150;            // infinite helicopter: flying speed in % (100, 150, 200, 300)
     bool golden_fist = false;      // every punch throws the golden fist
 
     bool active = false;           // set by the runtime when the disc is T-17701G
 
     void apply(Bus& bus, u16 pad);  // pad: Saturn pad bits held this frame
     void sync_state(StateIO& io);
-    void reset() { last_lives_ = last_health_ = -1; last_vy_ = 0; heli_y_ = kNoHeli; last_pad_ = 0; air_jump_used_ = was_in_air_ = gold_set_ = false; }
+    void reset() {
+        last_lives_ = last_health_ = -1;
+        last_vy_ = prev_vy_ = 0;
+        heli_y_ = kNoHeli;
+        heli_frac_ = heli_xfrac_ = rise_q_ = 0;
+        last_pad_ = 0;
+        air_jump_used_ = was_in_air_ = gold_set_ = false;
+    }
 
     // Rayman (USA) work RAM layout (high work RAM, big-endian words)
     static constexpr u32 kLives = 0x060A6D20;    // lives left
@@ -42,7 +50,9 @@ struct Cheats {
     static constexpr u32 kHitPoints = 0x060A6D90;     // real hit points (the HUD copies them)
     // RAY_HIT: "add #-1,r1" that takes one hit point away; the cheat turns it into a nop
     static constexpr u32 kHitDecrement = 0x06060EBE;
+    static constexpr u32 kRayX = 0x060A6D4C;     // Rayman x position, level pixels
     static constexpr u32 kRayY = 0x060A6D4E;     // Rayman y position, level pixels
+    static constexpr u32 kRayVx = 0x060A6D5C;    // Rayman horizontal speed, px/frame (helicopter: +-2)
     static constexpr u32 kRayVy = 0x060A6D5E;    // Rayman vertical speed, px/frame (negative = up)
     // Power bits (RayEvts, most significant bit first)
     static constexpr u32 kPowersA = 0x060ACFC4;
@@ -62,6 +72,10 @@ private:
     s16 last_vy_ = 0;
     static constexpr s16 kNoHeli = -32768;
     s16 heli_y_ = kNoHeli;           // infinite helicopter: height being held
+    int heli_frac_ = 0;              // ... and its fraction of a pixel, in 1/100
+    int heli_xfrac_ = 0;             // horizontal boost fraction, in 1/100 px
+    int rise_q_ = 0;                 // upward speed still carried from the jump, in 1/4 px/frame
+    s16 prev_vy_ = 0;                // vertical speed of the frame before
     u16 last_pad_ = 0;
     bool air_jump_used_ = false;     // double jump: already used in this jump
     bool was_in_air_ = false;

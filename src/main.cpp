@@ -166,6 +166,9 @@ int main(int argc, char** argv) {
             sat->cheats.double_jump = cs.find("double") != std::string::npos;
             sat->cheats.all_powers = cs.find("powers") != std::string::npos;
             sat->cheats.infinite_heli = cs.find("heli") != std::string::npos;
+            if (cs.find("heli100") != std::string::npos) sat->cheats.heli_pct = 100;
+            if (cs.find("heli200") != std::string::npos) sat->cheats.heli_pct = 200;
+            if (cs.find("heli300") != std::string::npos) sat->cheats.heli_pct = 300;
             sat->cheats.golden_fist = cs.find("gold") != std::string::npos;
         }
         auto t0 = std::chrono::steady_clock::now();

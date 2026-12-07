@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.1 - 2026-12-07
+
+Faster infinite helicopter.
+
+- Infinite helicopter: flying speed choice 1x / 1.5x (default) / 2x / 3x, applied to
+  sideways flight and to climbing and sinking. 1x is the game's own speed.
+- Infinite helicopter: started while Rayman is still going up, it no longer stops the
+  jump dead; the rise carries on and slows down like a jump, then the height is held.
+
 ## 0.8.0 - 2026-12-07
 
 New touch controls, touch that works in the menu, a redesigned launcher and an About page.

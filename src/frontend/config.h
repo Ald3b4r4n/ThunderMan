@@ -88,6 +88,7 @@ struct Config {
     bool cheat_powers = false;
     bool cheat_double_jump = false;
     bool cheat_heli = false;    // infinite helicopter
+    int heli_pct = 150;         // infinite helicopter flying speed, % (100, 150, 200, 300)
     bool cheat_gold_fist = false;
 
     // Save states
