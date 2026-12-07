@@ -52,6 +52,9 @@ struct Config {
     bool show_fps = false;
     bool minimap = true;        // the live level map in a corner of the picture
     int minimap_size = 1;       // 0 small, 1 medium, 2 large
+    bool marks_lives = true;    // 1-ups on the maps
+    bool marks_power = true;    // power-ups (small and big "P")
+    bool marks_fist = true;     // golden fists
 
     // Graphics
     int filter = FILTER_SHARP_BILINEAR;
@@ -104,10 +107,12 @@ struct Config {
     int rewind_seconds = 20;    // 10, 20, 40, 60
     int run_ahead = 0;          // frames run ahead and rolled back, for less input lag (0 or 1)
     bool rumble = true;         // phone / controller vibration when Rayman is hit or loses a life
+    int power_saver = 1;        // Android: 0 off, 1 when the phone is hot, 2 always
 
     // Save states
     int state_slot = 1;         // 1..kStateSlots, used by the quick save/load keys
     bool auto_state = true;     // keep a "resume" state when leaving a game
+    bool map_starts = true;     // keep a state of the start of each map
 
     // Last session (shown on Home)
     std::string last_played;

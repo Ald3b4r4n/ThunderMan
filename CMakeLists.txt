@@ -92,6 +92,7 @@ add_library(tmcore STATIC
   src/core/savestate.cpp
   src/core/disc.cpp
   src/core/hle_bios.cpp
+  src/core/lz.cpp
   src/core/rewind.cpp
   src/core/saturn.cpp
   src/core/scu.cpp
@@ -153,4 +154,7 @@ if(NOT ANDROID)
   add_executable(rewind_tests tests/rewind_tests.cpp)
   target_link_libraries(rewind_tests PRIVATE tmcore)
   add_test(NAME rewind_tests COMMAND rewind_tests)
+  add_executable(lz_tests tests/lz_tests.cpp)
+  target_link_libraries(lz_tests PRIVATE tmcore)
+  add_test(NAME lz_tests COMMAND lz_tests)
 endif()

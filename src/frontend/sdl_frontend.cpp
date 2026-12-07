@@ -275,6 +275,40 @@ void App::rumble(int strength) {
 #endif
 }
 
+// Power saver: Off, When hot (the battery at 43 C or more, or the system saying it
+// is getting hot; off again at 40 C), or Always. Checked every five seconds.
+// TM_BATTERY_TEMP (tenths of a degree) and TM_THERMAL stand in for the phone in tests.
+void App::update_power_saver() {
+    const Uint64 now = SDL_GetTicks();
+    if (now < saver_check) return;
+    saver_check = now + 5000;
+    int temp = -1000, th = -1;
+#if defined(__ANDROID__)
+    temp = android::battery_temp();
+    th = android::thermal_status();
+#endif
+    if (const char* e = std::getenv("TM_BATTERY_TEMP")) temp = std::atoi(e);
+    if (const char* e = std::getenv("TM_THERMAL")) th = std::atoi(e);
+    battery_temp = temp;
+    thermal = th;
+    bool want = saver_on;
+    if (cfg.power_saver <= 0) want = false;
+    else if (cfg.power_saver >= 2) want = true;
+    else if (!saver_on) want = th >= 2 || (temp > -1000 && temp >= 430);
+    else want = !(th <= 1 && (temp <= -1000 || temp <= 400));
+    if (want == saver_on) return;
+    saver_on = want;
+    if (cfg.power_saver != 1 || !booted) return;
+    char buf[160];
+    if (saver_on && temp > -1000)
+        std::snprintf(buf, sizeof(buf), "The phone is hot (%.0fÂ°" "C): power saver on, run-ahead off and a lighter filter", temp / 10.0);
+    else if (saver_on)
+        std::snprintf(buf, sizeof(buf), "The phone is getting hot: power saver on, run-ahead off and a lighter filter");
+    else
+        std::snprintf(buf, sizeof(buf), "The phone has cooled down: power saver off");
+    show_toast(buf, 4.0);
+}
+
 void App::take_screenshot() {
     if (!booted) return;
     const int w = s.vdp2.frame_w, h = s.vdp2.frame_h;
@@ -353,6 +387,7 @@ void App::draw_game() {
         filter = FILTER_SHARP_BILINEAR;
     }
     if (w > 352 && filter >= FILTER_SCALE2X && filter <= FILTER_SCALE4X) filter = FILTER_SHARP_BILINEAR;  // hi-res: skip CPU scalers
+    if (saver_on && filter >= FILTER_SCALE2X) filter = FILTER_SHARP_BILINEAR;  // power saver: the light one
 
     auto ensure = [&](SDL_Texture*& t, int& tw, int& th, int nw, int nh, SDL_TextureAccess acc) {
         if (t && tw == nw && th == nh) return;
@@ -888,6 +923,12 @@ int run_sdl(Saturn& s, Options& opt) {
             app.load_after_boot = -1;
             if (app.booted) app.load_state_slot(slot);
         }
+        if (!app.load_map_after_boot.empty()) {
+            const std::string id = app.load_map_after_boot;
+            app.load_map_after_boot.clear();
+            if (app.booted) app.load_map_start(id);
+        }
+        app.update_power_saver();
 
         // Emulation
         const bool emulate = app.booted && !app.menu_open;
@@ -923,10 +964,21 @@ int run_sdl(Saturn& s, Options& opt) {
                 std::fprintf(stderr, "pad: loop %d bits %04x\n", loop_no, pad_bits);
                 logged_bits = pad_bits;
             }
+            static const std::vector<ScriptedPress> script = parse_input_script(app.opt.input_script);
+            for (const ScriptedPress& sp : script)  // --input in a window: tests
+                if (int(s.frame_count) >= sp.from && int(s.frame_count) <= sp.to) pad_bits |= sp.mask;
             s.smpc.pad[0] = pad_bits;
             s.run_frame();
             app.session_frames++;
             app.mapper.frame(s, s.frame_count);
+            // A map was just entered: once it has finished loading (no disc read for two
+            // seconds) and its picture is up, keep a state of it for "start of this map".
+            if (app.mapper.entries != app.map_start_seen && app.mapper.in_level && app.mapper.cam_valid &&
+                s.frame_count >= app.mapper.entry_frame + 90 && s.frame_count >= app.mapper.last_read() + 120 &&
+                s.vdp2.display_on() && s.vdp2.layer_on(0) && s.msh2.enabled) {
+                app.map_start_seen = app.mapper.entries;
+                if (app.cfg.map_starts) app.save_map_start();
+            }
             if (!s.msh2.enabled) {
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ThunderMan",
                                          "The emulated CPU stopped (see the console log for details).", app.win);
@@ -961,7 +1013,7 @@ int run_sdl(Saturn& s, Options& opt) {
 
             // Rewind steps and run-ahead both start from a state of this frame
             const bool rewind_step = app.cfg.rewind && ++app.rewind_tick >= kRewindEvery;
-            const int ahead = app.fast ? 0 : std::clamp(app.cfg.run_ahead, 0, 1);
+            const int ahead = (app.fast || app.saver_on) ? 0 : std::clamp(app.cfg.run_ahead, 0, 1);
             if ((rewind_step || ahead > 0) && s.msh2.enabled) {
                 app.scratch_state = s.save_state();
                 if (ahead > 0) {
@@ -1038,7 +1090,7 @@ int run_sdl(Saturn& s, Options& opt) {
         // seconds took longer than a frame to emulate and draw, turn it off and say so.
         {
             static int ra_loops = 0, ra_slow = 0;
-            if (emulate && !app.fast && !app.rewinding && app.cfg.run_ahead > 0 && app.session_frames > 180) {
+            if (emulate && !app.fast && !app.rewinding && !app.saver_on && app.cfg.run_ahead > 0 && app.session_frames > 180) {
                 ra_loops++;
                 if (draw_t1 - frame_t0 > kFrameNs * 92 / 100) ra_slow++;
                 if (ra_loops >= 240) {

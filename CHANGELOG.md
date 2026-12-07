@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.0 - 2026-12-07
+
+The start of each map, more markers, and a power saver for phones.
+
+- Start of each map: entering a map (from the world map, a menu or the map before
+  it; not a reload after a lost life, nor a state load) keeps a state of it once it
+  has loaded, in `saves/states/maps/<map>.tms`, one per map, replaced each time.
+  The map page has *Play from the start of this map* (it asks first), also for a
+  map opened from the world map, whose picture then has a green play badge.
+  Settings > Save states turns it off, shows how much room they take and deletes them.
+- Save states are packed with a small LZ codec of our own (core/lz, with tests): a
+  5 MB state takes about 1.6 MB and loads in a few milliseconds. A checksum guards
+  them. States from older versions still load. The map starts are packed and
+  written on another thread, so the game does not stutter.
+- More markers on the map page and the minimap: 1-ups (the ones already taken are
+  left out, from the game's own bits), power-ups (small and big) and golden fists,
+  read from the level files. Each kind has a switch: tap its name in the list under
+  the map title, or Settings > Display.
+- Android power saver (Settings > Play: Off, When hot, Always): from 43 C of
+  battery, or when Android reports the phone heating up, run-ahead is turned off and
+  the Sharp filter replaces the heavier ones until it is back under 40 C. Your own
+  settings are left as they are. The FPS counter shows the temperature, with ECO
+  while the saver is on.
+- `--input` (scripted pad presses, for tests) now also works with a window.
+
 ## 1.3.3 - 2026-12-07
 
 - Map page on a phone: the page could still end up scrolled under its title, with

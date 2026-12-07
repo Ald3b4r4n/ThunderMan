@@ -1,6 +1,8 @@
 // ThunderMan - frontend interface
 #pragma once
+#include "core/common.h"
 #include <string>
+#include <vector>
 
 namespace thunder {
 
@@ -12,7 +14,7 @@ struct Options {
     int headless_frames = -1;      // >= 0: run without a window for N frames
     std::string dump_frame;        // headless: write the last frame as PPM
     bool dump_regs = false;        // headless: print VDP1/VDP2 state at exit
-    std::string input_script;      // headless: BUTTON@from-to,... pad presses by frame
+    std::string input_script;      // BUTTON@from-to,... pad presses by frame (tests; the window too)
     std::string dump_at;           // headless: frame numbers to dump (dump_frame may hold %d)
     std::string dump_audio;        // headless: write the SCSP output to a WAV file
     double cd_speed = 1.0;
@@ -24,5 +26,9 @@ struct Options {
 };
 
 int run_sdl(Saturn& s, Options& opt);
+
+// --input: "START@600-610,RIGHT@900-1200" -> pad bits held from frame to frame
+struct ScriptedPress { u16 mask; int from, to; };
+std::vector<ScriptedPress> parse_input_script(const std::string& spec);
 
 }  // namespace thunder

@@ -32,7 +32,7 @@ static void usage() {
         "  --dump-at N,N,...   (headless) dump these frame numbers instead of the last one\n"
         "  --dump-regs         (headless) print VDP2 registers and VDP1 state at exit\n"
         "  --dump-audio F.wav  (headless) record the sound output\n"
-        "  --input SPEC        (headless) scripted pad input, e.g. START@600-610,RIGHT@900-1200\n"
+        "  --input SPEC        scripted pad input (tests), e.g. START@600-610,RIGHT@900-1200\n"
         "  --log a,b,...       enable logs: core,sh2,bus,scu,smpc,cd,vdp1,vdp2,scsp,hle\n"
         "  --cd-speed X        CD read speed multiplier (default 1 = real 2x drive)\n"
         "  --scale N           window scale (default 3)\n"
@@ -54,9 +54,7 @@ static std::string load_last_disc(const std::string& base_dir) {
 }
 
 
-struct ScriptedPress { u16 mask; int from, to; };
-
-static std::vector<ScriptedPress> parse_input_script(const std::string& spec) {
+std::vector<ScriptedPress> thunder::parse_input_script(const std::string& spec) {
     static const struct { const char* n; u16 m; } kNames[] = {
         {"START", PAD_START}, {"UP", PAD_UP}, {"DOWN", PAD_DOWN}, {"LEFT", PAD_LEFT}, {"RIGHT", PAD_RIGHT},
         {"A", PAD_A}, {"B", PAD_B}, {"C", PAD_C}, {"X", PAD_X}, {"Y", PAD_Y}, {"Z", PAD_Z}, {"L", PAD_L}, {"R", PAD_R}};

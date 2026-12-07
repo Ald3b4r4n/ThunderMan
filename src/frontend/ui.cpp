@@ -1015,6 +1015,12 @@ void page_settings(App& app) {
             static const char* const kSizes[] = {"Small", "Medium", "Large"};
             dirty |= segmented("minisize", kSizes, 3, &c.minimap_size);
         }
+        row("1-ups on the maps", "Extra lives on the map page and the minimap. The ones already taken are left out.");
+        dirty |= toggle("##mklives", &c.marks_lives);
+        row("Power-ups on the maps", "The small \"P\" (one hit point back) and the big one (one more hit point).");
+        dirty |= toggle("##mkpower", &c.marks_power);
+        row("Golden fists on the maps", "Where the golden fist is (stronger punches).");
+        dirty |= toggle("##mkfist", &c.marks_fist);
         ImGui::EndTable();
     }
 
@@ -1083,6 +1089,27 @@ void page_settings(App& app) {
         dirty |= segmented("runahead", kAhead, 2, &c.run_ahead);
         row("Vibration on hits", "The phone or the controller shakes when Rayman is hit or loses a life.");
         dirty |= toggle("##rumble", &c.rumble);
+#if defined(__ANDROID__)
+        const bool phone = true;
+#else
+        const bool phone = app.battery_temp > -1000;  // tests stand in for a phone (TM_BATTERY_TEMP)
+#endif
+        if (phone) {
+            char desc[400];
+            char now[80] = "";
+            if (app.battery_temp > -1000)
+                std::snprintf(now, sizeof(now), " Now: %.1f\xC2\xB0" "C%s.", app.battery_temp / 10.0, app.saver_on ? ", saver on" : "");
+            std::snprintf(desc, sizeof(desc),
+                          "Turns run-ahead off and uses the light Sharp filter instead of the heavier ones, so the "
+                          "phone works less and warms up less. When hot: from 43\xC2\xB0" "C (or when Android says it is "
+                          "getting hot) until it is back under 40\xC2\xB0" "C. Your own settings are kept.%s", now);
+            row("Power saver", desc);
+            static const char* const kSaver[] = {"Off", "When hot", "Always"};
+            if (segmented("saver", kSaver, 3, &c.power_saver)) {
+                dirty = true;
+                app.saver_check = 0;  // decide again now
+            }
+        }
         ImGui::EndTable();
     }
 
@@ -1091,6 +1118,31 @@ void page_settings(App& app) {
         row("Resume point", "Leaving a game keeps a save state of that moment (and every 5 minutes of play, in case "
                             "the app is closed); Home then offers Continue.");
         dirty |= toggle("##autostate", &c.auto_state);
+        app.refresh_map_starts();
+        u64 bytes = 0;
+        for (const auto& [id, ms] : app.map_starts) bytes += ms.bytes;
+        char desc[300];
+        std::snprintf(desc, sizeof(desc),
+                      "Entering a map keeps a state of its start; the Map page then takes you back there (to find a "
+                      "missed cage, or practise a hard part). One per map, replaced each time. Now: %d map%s, %.1f MB.",
+                      int(app.map_starts.size()), app.map_starts.size() == 1 ? "" : "s", bytes / 1048576.0);
+        row("Start of each map", desc);
+        dirty |= toggle("##mapstarts", &c.map_starts);
+        if (!app.map_starts.empty()) {
+            ImGui::SameLine(0, 16 * app.ui_scale);
+            if (ImGui::Button("Delete them")) ImGui::OpenPopup("Delete map starts?");
+            if (ImGui::BeginPopupModal("Delete map starts?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::Text("  Delete the saved start of all %d maps?  ", int(app.map_starts.size()));
+                ImGui::Dummy(ImVec2(0, 4));
+                if (ImGui::Button("Delete", ImVec2(120 * app.ui_scale, 0))) {
+                    app.delete_map_starts();
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel", ImVec2(120 * app.ui_scale, 0))) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
         ImGui::EndTable();
     }
 
@@ -1591,6 +1643,29 @@ void draw_mark_icon(ImDrawList* dl, ImVec2 c, float r, int kind, float alpha) {
         dl->AddTriangleFilled(ImVec2(c.x, c.y - r * 0.62f), ImVec2(c.x - r * 0.38f, c.y + r * 0.3f), ImVec2(c.x + r * 0.38f, c.y + r * 0.3f), white);
         dl->AddLine(ImVec2(c.x - r * 0.6f, c.y + r * 0.36f), ImVec2(c.x + r * 0.6f, c.y + r * 0.36f), white, t);
         dl->AddCircleFilled(ImVec2(c.x + r * 0.05f, c.y - r * 0.08f), r * 0.1f, rgba(255, 214, 90, int(255 * alpha)), 8);
+    } else if (kind == MARK_ONEUP) {
+        // A green disc with a heart
+        dl->AddCircleFilled(c, r, rgba(40, 160, 90, int(230 * alpha)), 20);
+        const float hr = r * 0.26f;
+        dl->AddCircleFilled(ImVec2(c.x - hr * 0.95f, c.y - r * 0.12f), hr, white, 10);
+        dl->AddCircleFilled(ImVec2(c.x + hr * 0.95f, c.y - r * 0.12f), hr, white, 10);
+        dl->AddTriangleFilled(ImVec2(c.x - hr * 1.9f, c.y - r * 0.04f), ImVec2(c.x + hr * 1.9f, c.y - r * 0.04f), ImVec2(c.x, c.y + r * 0.55f), white);
+    } else if (kind == MARK_POWER || kind == MARK_MAXHP) {
+        // Red disc with a white cross; the big one has a ring around the cross
+        dl->AddCircleFilled(c, r, rgba(215, 50, 80, int(230 * alpha)), 20);
+        const float a = r * 0.5f, w = std::max(1.5f, r * 0.26f);
+        dl->AddLine(ImVec2(c.x - a, c.y), ImVec2(c.x + a, c.y), white, w);
+        dl->AddLine(ImVec2(c.x, c.y - a), ImVec2(c.x, c.y + a), white, w);
+        if (kind == MARK_MAXHP) dl->AddCircle(c, r * 0.78f, rgba(255, 220, 120, int(255 * alpha)), 20, std::max(1.0f, r * 0.12f));
+    } else if (kind == MARK_FIST) {
+        // Gold disc with a fist: four knuckles over a palm
+        dl->AddCircleFilled(c, r, rgba(225, 165, 30, int(235 * alpha)), 20);
+        const float fw = r * 0.5f;
+        dl->AddRectFilled(ImVec2(c.x - fw, c.y - r * 0.12f), ImVec2(c.x + fw, c.y + r * 0.5f), white, r * 0.12f);
+        for (int i = 0; i < 4; i++) {
+            const float kx = c.x - fw + fw * 0.25f + i * fw * 0.5f;
+            dl->AddCircleFilled(ImVec2(kx, c.y - r * 0.18f), fw * 0.27f, white, 8);
+        }
     } else {
         dl->AddCircleFilled(c, r, rgba(225, 90, 40, int(230 * alpha)), 20);
         dl->AddLine(ImVec2(c.x, c.y - r * 0.55f), ImVec2(c.x, c.y + r * 0.15f), white, std::max(1.5f, r * 0.24f));
@@ -1599,27 +1674,73 @@ void draw_mark_icon(ImDrawList* dl, ImVec2 c, float r, int kind, float alpha) {
     dl->AddCircle(c, r, rgba(10, 8, 24, int(200 * alpha)), 20, std::max(1.0f, r * 0.1f));
 }
 
-// What the map's landmarks are: one icon and name per kind found in it
+// The switch for a kind of item marker (1-ups, power-ups, golden fists), or null
+bool* mark_switch(App& app, int kind) {
+    switch (mark_group(kind)) {
+    case GROUP_LIVES: return &app.cfg.marks_lives;
+    case GROUP_POWER: return &app.cfg.marks_power;
+    case GROUP_FIST: return &app.cfg.marks_fist;
+    default: return nullptr;
+    }
+}
+
+// Whether a marker is drawn: its kind switched on, and not a 1-up already taken
+bool mark_shown(App& app, const Landmark& lm) {
+    if (lm.taken) return false;
+    const bool* on = mark_switch(app, lm.kind);
+    return !on || *on;
+}
+
+// What the map's landmarks are: one icon and name per kind found in it. The items
+// (1-ups, power-ups, golden fists) are switches: a click or a tap shows or hides them.
 void marks_legend(App& app, const LevelMap& m) {
     const CageTracker& ct = app.mapper.cages;
-    int n[MARK_KINDS] = {};
+    int n[MARK_KINDS] = {}, taken[MARK_KINDS] = {};
+    bool any = false;
     for (const Landmark& lm : ct.marks)
-        if (lm.map == m.id) n[lm.kind]++;
-    if (!n[MARK_PHOTO] && !n[MARK_MAGICIAN] && !n[MARK_EXIT]) return;
+        if (lm.map == m.id) {
+            n[lm.kind]++;
+            taken[lm.kind] += lm.taken;
+            any = true;
+        }
+    if (!any) return;
     const float s = app.ui_scale, r = 8 * s;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool first = true;
     for (int k = 0; k < MARK_KINDS; k++) {
         if (!n[k]) continue;
-        if (!first) ImGui::SameLine(0, 18 * s);
+        char label[96];
+        if (taken[k] && n[k] == 1) std::snprintf(label, sizeof(label), "%s (taken)", mark_name(k));
+        else if (taken[k]) std::snprintf(label, sizeof(label), "%s x%d (%d taken)", mark_name(k), n[k], taken[k]);
+        else if (n[k] > 1) std::snprintf(label, sizeof(label), "%s x%d", mark_name(k), n[k]);
+        else std::snprintf(label, sizeof(label), "%s", mark_name(k));
+        const float h = ImGui::GetTextLineHeight();
+        const float w = r * 2 + 6 * s + ImGui::CalcTextSize(label).x;
+        if (!first) {
+            // Next to the last one if it fits, else on a new line
+            ImGui::SameLine(0, 18 * s);
+            if (ImGui::GetContentRegionAvail().x < w) ImGui::NewLine();
+        }
         first = false;
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float h = ImGui::GetTextLineHeight();
-        draw_mark_icon(dl, ImVec2(p.x + r, p.y + h * 0.5f), r, k, 1.0f);
-        ImGui::Dummy(ImVec2(r * 2 + 6 * s, h));
-        ImGui::SameLine(0, 0);
-        if (n[k] > 1) muted("%s x%d", mark_name(k), n[k]);
-        else muted("%s", mark_name(k));
+        bool* sw = mark_switch(app, k);
+        const bool on = !sw || *sw;
+        ImGui::PushID(k);
+        if (sw) {
+            if (ImGui::InvisibleButton("mk", ImVec2(w, h))) {
+                *sw = !*sw;
+                app.cfg.save(app.cfg_path);
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", on ? "Hide these on the maps" : "Show these on the maps");
+        } else {
+            ImGui::Dummy(ImVec2(w, h));
+        }
+        ImGui::PopID();
+        const float alpha = on ? 1.0f : 0.35f;
+        draw_mark_icon(dl, ImVec2(p.x + r, p.y + h * 0.5f), r, k, alpha);
+        const ImVec2 tp(p.x + r * 2 + 6 * s, p.y);
+        dl->AddText(tp, on ? ImGui::GetColorU32(ImGuiCol_TextDisabled) : rgba(110, 110, 130), label);
+        if (!on) dl->AddLine(ImVec2(tp.x, p.y + h * 0.55f), ImVec2(p.x + w, p.y + h * 0.55f), rgba(150, 150, 170, 200), 1.0f * s);
     }
 }
 
@@ -1727,6 +1848,33 @@ void level_map_view(App& app) {
         ImGui::SameLine();
         if (ImGui::SmallButton("Back to the current level")) app.view_id.clear();
     }
+    // The state kept when this map was last entered: play from there
+    app.refresh_map_starts();
+    const auto start = m.id.empty() ? app.map_starts.end() : app.map_starts.find(m.id);
+    if (start != app.map_starts.end()) {
+        ImGui::SameLine(0, 12 * s);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.45f, 0.28f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.56f, 0.34f, 1.0f));
+        const bool go = app.touch_ui ? ImGui::Button("Play from the start of this map") : ImGui::SmallButton("Play from the start of this map");
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Saved %s, when you last entered this map", start->second.when.c_str());
+        if (go) ImGui::OpenPopup("Go to the map start?");
+    }
+    if (ImGui::BeginPopupModal("Go to the map start?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Play %s from its start?", Mapper::level_title(m.id).c_str());
+        if (start != app.map_starts.end()) muted("Saved %s, when you last entered it.", start->second.when.c_str());
+        muted("What you did since your last save state is lost (the resume point keeps the moment you left).");
+        ImGui::Dummy(ImVec2(0, 4));
+        if (ImGui::Button("Go there", ImVec2(140 * s, 0))) {
+            if (app.booted && app.cfg.auto_state && app.session_frames > 120 && app.s.msh2.enabled) app.save_state_slot(0, true);
+            const std::string id = m.id;
+            ImGui::CloseCurrentPopup();
+            if (app.load_map_start(id)) app.view_id.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(140 * s, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     if (m.empty()) {
         muted("%s", live ? "The whole map appears a few seconds after a level starts." : "This map has not been drawn yet.");
     } else {
@@ -1792,7 +1940,7 @@ void level_map_view(App& app) {
     if (whole) {
         // Photographers, magicians and exit signs
         for (const Landmark& lm : app.mapper.cages.marks) {
-            if (lm.map != m.id) continue;
+            if (lm.map != m.id || !mark_shown(app, lm)) continue;
             const ImVec2 cp(o.x + lm.x * z, o.y + lm.y * z);
             const float r = 10 * s;
             draw_mark_icon(dl, cp, r, lm.kind, 1.0f);
@@ -1970,6 +2118,13 @@ void world_map_view(App& app) {
                     dl->AddText(ImVec2(b0.x + 21 * s, b0.y + 1 * s), ct.known && open == here ? rgba(150, 220, 170) : rgba(255, 226, 140), cb);
                 }
             }
+            if (app.map_starts.count(id)) {
+                // Its start is kept: a green "play" badge in the top right corner
+                const ImVec2 bc(p.x + box_w - 13 * s, p.y + 13 * s);
+                dl->AddCircleFilled(bc, 9 * s, rgba(40, 150, 90, 235), 16);
+                dl->AddTriangleFilled(ImVec2(bc.x - 3 * s, bc.y - 5 * s), ImVec2(bc.x - 3 * s, bc.y + 5 * s), ImVec2(bc.x + 5.5f * s, bc.y),
+                                      rgba(255, 255, 255));
+            }
             if (app.mapper.in_level && app.mapper.level == id) {
                 dl->AddRect(p, ImVec2(p.x + box_w, p.y + box_h), kAccentU, 6 * s, 2.5f * s);
                 dl->AddText(ImVec2(p.x + box_w - 62 * s, p.y + box_h - 20 * s), kAccentU, "you are here");
@@ -1984,6 +2139,7 @@ void page_map(App& app) {
     // map, the world list) scroll on their own. ImGui would otherwise scroll it to
     // show an item a finger just tapped, out of reach of the tabs.
     ImGui::SetScrollY(0.0f);
+    app.refresh_map_starts();
     if (app.booted) {
         app.mapper.try_full(app.s);
         app.mapper.cages.scan(app.s.disc);
@@ -2699,7 +2855,7 @@ void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     // Photographers, magicians and exit signs
     const float mr = std::clamp(6 * s * std::sqrt(z / 0.3f), 3.5f * s, 8 * s);
     for (const Landmark& lm : ct.marks)
-        if (lm.map == m.id) draw_mark_icon(fg, at(float(lm.x), float(lm.y)), mr, lm.kind, 0.95f);
+        if (lm.map == m.id && mark_shown(app, lm)) draw_mark_icon(fg, at(float(lm.x), float(lm.y)), mr * (lm.kind >= MARK_ONEUP ? 0.8f : 1.0f), lm.kind, 0.95f);
     // Cages of this map: closed ones pulse
     const CageLevel* lv = ct.scanned ? ct.level_of(m.id) : nullptr;
     const float t = float(ImGui::GetTime());
@@ -2777,8 +2933,12 @@ void App::ui_frame() {
     if (booted && !menu_open && !touch_edit) draw_minimap(*this, fg, hud);
     if (hud) touch.draw(fg, font_bold, cfg, fast, ImGui::GetIO().DeltaTime);
     if (booted && !menu_open && cfg.show_fps) {
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "%.0f FPS%s", fps, fast ? "  >>" : "");
+        char buf[64];
+        if (battery_temp > -1000)  // a phone: how hot it is, and the power saver when it is on
+            std::snprintf(buf, sizeof(buf), "%.0f FPS%s  %.0f\xC2\xB0" "C%s", fps, fast ? "  >>" : "", battery_temp / 10.0,
+                          saver_on ? "  ECO" : "");
+        else
+            std::snprintf(buf, sizeof(buf), "%.0f FPS%s", fps, fast ? "  >>" : "");
         const float fs = 18.0f * ui_scale;
         const ImVec2 ts = font_bold->CalcTextSizeA(fs, FLT_MAX, 0.0f, buf);
         // Top left, or top centre when the touch Menu button has the corner

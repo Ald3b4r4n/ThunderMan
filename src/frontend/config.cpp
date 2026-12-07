@@ -130,6 +130,9 @@ void Config::load(const std::string& path) {
     get_b("show_fps", show_fps);
     get_b("minimap", minimap);
     get_i("minimap_size", minimap_size, 0, 2);
+    get_b("marks_lives", marks_lives);
+    get_b("marks_power", marks_power);
+    get_b("marks_fist", marks_fist);
     get_i("filter", filter, 0, FILTER_COUNT - 1);
     get_i("aspect", aspect, 0, ASPECT_COUNT - 1);
     get_b("integer_scale", integer_scale);
@@ -178,6 +181,8 @@ void Config::load(const std::string& path) {
     get_i("crt_mask", crt_mask, 0, 100);
     get_i("state_slot", state_slot, 1, kStateSlots);
     get_b("auto_state", auto_state);
+    get_b("map_starts", map_starts);
+    get_i("power_saver", power_saver, 0, 2);
     get_s("last_played", last_played);
     get_i("last_seconds", last_seconds, 0, 1 << 30);
     { auto it = kv.find("last_frames"); if (it != kv.end()) last_frames = std::atoll(it->second.c_str()); }
@@ -207,6 +212,7 @@ void Config::save(const std::string& path) const {
     f << "scale=" << scale << "\nfullscreen=" << fullscreen << "\nvsync=" << vsync << "\n";
     f << "renderer=" << renderer << "\nshow_fps=" << show_fps << "\n";
     f << "minimap=" << minimap << "\nminimap_size=" << minimap_size << "\n";
+    f << "marks_lives=" << marks_lives << "\nmarks_power=" << marks_power << "\nmarks_fist=" << marks_fist << "\n";
     f << "filter=" << filter << "\naspect=" << aspect << "\ninteger_scale=" << integer_scale << "\n";
     f << "scanlines=" << scanlines << "\nfsr_sharpness=" << fsr_sharpness << "\ncrt_mask=" << crt_mask << "\n";
     f << "volume=" << volume << "\nmusic_volume=" << music_volume << "\n";
@@ -218,14 +224,14 @@ void Config::save(const std::string& path) const {
       << "\ntouch_size_dpad=" << touch_size_dpad << "\ntouch_size_actions=" << touch_size_actions
       << "\ntouch_size_small=" << touch_size_small << "\n";
     f << "rewind=" << rewind << "\nrewind_seconds=" << rewind_seconds << "\nrun_ahead=" << run_ahead
-      << "\nrumble=" << rumble << "\n";
+      << "\nrumble=" << rumble << "\npower_saver=" << power_saver << "\n";
     for (int e = 0; e < TE_COUNT; e++)
         f << "touch_off_" << touch_element_key(e) << "=" << touch_off[e][0] << "," << touch_off[e][1] << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";
     f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
     f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\nheli_pct=" << heli_pct << "\ncheat_gold_fist=" << cheat_gold_fist
       << "\n";
-    f << "state_slot=" << state_slot << "\nauto_state=" << auto_state << "\n";
+    f << "state_slot=" << state_slot << "\nauto_state=" << auto_state << "\nmap_starts=" << map_starts << "\n";
     f << "last_played=" << last_played << "\nlast_seconds=" << last_seconds << "\n";
     f << "last_frames=" << last_frames << "\nlast_fps=" << last_fps << "\n";
     for (int a = 0; a < ACT_COUNT; a++) {

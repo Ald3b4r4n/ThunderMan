@@ -23,11 +23,16 @@ constexpr int kTypeCage = 58;             // object type of a cage
 constexpr int kTypePhoto = 21;            // the photographer: touching him sets the checkpoint
 constexpr int kTypeMagician = 5;          // the magician: he opens a bonus level
 constexpr int kTypeSign = 42;             // the "!" sign at the end of a map
+constexpr int kTypeOneUp = 142;           // an extra life (the bonus bit is set when taken)
+constexpr int kTypePowerUp = 2;           // a small "P": one hit point back
+constexpr int kTypeMaxUp = 82;            // the big "P": one more hit point for good
+constexpr int kTypeFist = 95;             // the golden fist
 constexpr int kObjSize = 0x70;
 // An object's position is the top left of its sprite box; the box is centred on
 // offset_bx and stands on offset_by. The cage itself is about 60 dots tall.
 constexpr int kCageHalfHeight = 30;
 constexpr int kMarkHalfHeight = 26;
+constexpr int kItemHalfHeight = 16;       // the items are about 32 dots tall
 // The photographer's file entry has no offset_by: his box is the usual size
 constexpr int kDefaultFeet = 96;
 
@@ -68,7 +73,21 @@ const char* mark_name(int kind) {
     case MARK_PHOTO: return "Photographer (checkpoint)";
     case MARK_MAGICIAN: return "Magician (bonus level)";
     case MARK_EXIT: return "Exit sign (end of the map)";
+    case MARK_ONEUP: return "Extra life (1-up)";
+    case MARK_POWER: return "Power-up (one hit point back)";
+    case MARK_MAXHP: return "Big power-up (one more hit point)";
+    case MARK_FIST: return "Golden fist";
     default: return "";
+    }
+}
+
+int mark_group(int kind) {
+    switch (kind) {
+    case MARK_ONEUP: return GROUP_LIVES;
+    case MARK_POWER:
+    case MARK_MAXHP: return GROUP_POWER;
+    case MARK_FIST: return GROUP_FIST;
+    default: return GROUP_ALWAYS;
     }
 }
 
@@ -139,8 +158,19 @@ void CageTracker::scan(Disc& disc) {
                 Landmark lm;
                 lm.map = id;
                 lm.kind = type == kTypePhoto ? MARK_PHOTO : type == kTypeMagician ? MARK_MAGICIAN : MARK_EXIT;
+                lm.index = i;
                 lm.x = x;
                 lm.y = feet - kMarkHalfHeight;
+                marks.push_back(lm);
+            } else if (type == kTypeOneUp || type == kTypePowerUp || type == kTypeMaxUp || type == kTypeFist) {
+                const int y = s16((r[0x1E] << 8) | r[0x1F]);
+                if (y < -1000) continue;  // kept off the map until something makes it appear
+                Landmark lm;
+                lm.map = id;
+                lm.kind = type == kTypeOneUp ? MARK_ONEUP : type == kTypePowerUp ? MARK_POWER : type == kTypeMaxUp ? MARK_MAXHP : MARK_FIST;
+                lm.index = i;
+                lm.x = x;
+                lm.y = feet - kItemHalfHeight;
                 marks.push_back(lm);
             }
         }
@@ -154,6 +184,7 @@ void CageTracker::scan(Disc& disc) {
 
 void CageTracker::clear_progress() {
     known = false;
+    for (Landmark& lm : marks) lm.taken = false;
     for (CageLevel& lv : levels) {
         lv.opened = 0;
         for (Cage& c : lv.cages) c.open = false;
@@ -184,6 +215,17 @@ void CageTracker::update(Saturn& s, const std::string& live_map) {
             const u32 a = kBonusBits + world_off + u32(m - 1) * 32 + u32(c.index >> 3);
             c.open = (s.bus.read8(a) & (0x80 >> (c.index & 7))) != 0;
         }
+    }
+    // 1-ups taken: the same bits
+    for (Landmark& lm : marks) {
+        if (lm.kind != MARK_ONEUP || lm.index >= 256) continue;
+        const int w = world_number(lm.map.substr(0, 3).c_str());
+        const int m = std::atoi(lm.map.c_str() + 3);
+        if (!w || m < 1) continue;
+        u32 world_off = 0;
+        for (int k = 1; k < w; k++) world_off += u32(world_maps[k]) * 32;
+        const u32 a = kBonusBits + world_off + u32(m - 1) * 32 + u32(lm.index >> 3);
+        lm.taken = (s.bus.read8(a) & (0x80 >> (lm.index & 7))) != 0;
     }
 
     // The map being played: its object list holds the cages themselves (same order

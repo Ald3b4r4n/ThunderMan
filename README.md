@@ -33,7 +33,7 @@ Forest included) on Windows and Android. Development is tracked in
 | Android (arm64): touch controls, Bluetooth/USB controllers, the same menu and options | done (beta) |
 | Picture: Vulkan/D3D12/D3D11/OpenGL, sharp bilinear, Scale2x/3x/4x, scanlines, 4:3 | done |
 | GPU shader filters: xBR, AMD FSR 1 (EASU + RCAS), CRT | done (Vulkan) |
-| Save states (8 slots + automatic resume point), whole level maps, live minimap, world map, Electoon cage tracker | done |
+| Save states (8 slots + automatic resume point + the start of each map), whole level maps, live minimap, world map, Electoon cage tracker | done |
 | Rewind (up to 60 s), run-ahead (1 frame), vibration on hits, screenshots | done |
 | Enhancements: widescreen, high-resolution rendering | planned |
 
@@ -55,15 +55,16 @@ Menu pages:
 |---|---|
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete |
-| Map | The whole map of the level being played (zoom with the wheel, the triggers or the + and - buttons, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians and exit signs, and the world map with every map drawn so far and the cages of each level |
+| Map | The whole map of the level being played (zoom with the wheel, the triggers or the + and - buttons, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians, exit signs, 1-ups, power-ups and golden fists, *Play from the start of this map*, and the world map with every map drawn so far and the cages of each level |
 | Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
-| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, CD speed, resume point |
+| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, power saver (Android), CD speed, resume point, start of each map, map markers |
 
 Settings live in `thunderman.ini` and saves in `saves\` next to `ThunderMan.exe`:
-game saves (backup memory), `saves\states\` (save states), `saves\maps\` (one
-PNG per level map) and `saves\screenshots\`.
+game saves (backup memory), `saves\states\` (save states; `saves\states\maps\`
+holds the start of each map), `saves\maps\` (one PNG per level map) and
+`saves\screenshots\`.
 
 ### Picture filters
 
@@ -110,6 +111,15 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
 - The map and the minimap also mark the photographers (checkpoints, blue camera),
   the magician who opens a bonus level (purple hat) and the exit sign at the end of
   each map (orange "!"). They come from the disc's level files too.
+- They can also show the 1-ups (green heart; the ones already taken are left out),
+  the power-ups (red cross; the big one that adds a hit point has a gold ring) and
+  the golden fists (gold). Each kind has a switch: tap its name under the map, or
+  Settings > Display.
+- **Start of each map**: entering a map keeps a state of its start (packed, about
+  1.5 MB each, one per map, replaced each time). The map page then has *Play from
+  the start of this map*, also for a map opened from the world map (its picture
+  has a green play badge): to go back for a missed cage or practise a hard part.
+  Settings > Save states turns it off or deletes them.
 - **Backspace** (hold) rewinds: the last 20 seconds of play are kept (10 to 60 in
   Settings > Play) and the game runs backwards, twice as fast, while you hold it.
   A fall into a pit is undone in a second. Rewind can be turned off in Settings.
@@ -122,6 +132,8 @@ made for 3D games with motion vectors, which a 2D Saturn game does not have.
 - *Vibration on hits* shakes the controller (or the phone) when Rayman is hit, and
   harder when he loses a life.
 - The resume point is also refreshed every 5 minutes of play.
+- Save states are packed (about a third of their 5 MB); states saved by older
+  versions still load.
 
 Command line: `ThunderMan.exe [disc.cue] [--play] [--scale N] [--fullscreen]
 [--cd-speed X] [--saves DIR] [--headless N] [--log cd,hle,...]`.
@@ -176,6 +188,12 @@ Settings, saves, save states and maps are kept in
 `Android/data/io.github.ald3b4r4n.thunderman/files` (removed if the app is
 uninstalled). Leaving the app keeps a resume point, so Android closing it in the
 background loses nothing.
+
+**Power saver** (Settings > Play): when the phone gets hot (battery at 43 °C or
+more, or Android saying it is heating up) run-ahead is turned off and the light
+Sharp filter replaces the heavier ones until it is back under 40 °C; a message says
+when it starts and stops. It can also be Off or Always on. With *Show FPS* on, the
+battery temperature is shown next to the frame rate, with ECO while the saver is on.
 
 ## Building
 

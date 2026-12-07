@@ -42,6 +42,11 @@ struct Mapper {
     std::string level;               // current level id, "" outside levels
     bool in_level = false;
     u64 level_since = 0;             // frame the current level started on (rewind checks it)
+    // Maps entered from elsewhere (the world map, a menu or another map); not a
+    // reload of the same map after a lost life, nor a state load. The frame it happened.
+    u64 entries = 0;
+    u64 entry_frame = 0;
+    u64 last_read() const { return last_read_frame_; }  // frame of the last disc read
     LevelMap map;                    // the current level's map
     std::string dir;                 // folder for the PNG files
 

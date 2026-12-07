@@ -9,6 +9,7 @@
 #include "frontend/touch.h"
 #include "frontend/touch_menu.h"
 #include <SDL3/SDL.h>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
@@ -119,6 +120,22 @@ struct App {
     bool slots_dirty = true;
     int load_after_boot = -1;   // slot to load as soon as the game has booted
 
+    // Map starts: a state kept on entering each map (saves/states/maps/<ID>.tms)
+    struct MapStart {
+        std::string when;
+        u64 bytes = 0;
+    };
+    std::map<std::string, MapStart> map_starts;  // map id -> when it was saved
+    u64 map_start_seen = 0;     // mapper.entries already saved (or skipped)
+    std::string load_map_after_boot;  // map start to load as soon as the game has booted
+
+    // Power saver (Android): run-ahead off and a cheaper filter while it is on
+    bool saver_on = false;
+    int battery_temp = -1000;   // tenths of a degree Celsius, -1000 = unknown
+    int thermal = -1;           // the system's thermal status (0 none .. 6 shutdown), -1 = unknown
+    Uint64 saver_check = 0;     // next time to read the temperature
+    void update_power_saver();
+
     // Level maps
     Mapper mapper;
     LevelMap viewed;            // a map opened from the world map
@@ -169,6 +186,11 @@ struct App {
     bool load_state_slot(int slot);
     void delete_state_slot(int slot);
     void refresh_slots();
+    std::string map_start_path(const std::string& id) const;
+    void save_map_start();      // in the background: the picture keeps going
+    bool load_map_start(const std::string& id);
+    void delete_map_starts();
+    void refresh_map_starts();
     void free_textures();       // thumbnails and map textures (renderer change / exit)
 
     // UI (ui.cpp)

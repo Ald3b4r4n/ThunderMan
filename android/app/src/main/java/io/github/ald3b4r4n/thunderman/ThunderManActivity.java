@@ -7,10 +7,13 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -54,6 +57,33 @@ public class ThunderManActivity extends SDLActivity {
     public static void updateInstall() {
         final Activity a = mSingleton;
         if (a != null) Updater.install(a);
+    }
+
+    // Power saver (src/frontend/sdl_frontend.cpp): how hot the phone is.
+    // Battery temperature in tenths of a degree Celsius, -1000 if unknown.
+    public static int batteryTemp() {
+        final Activity a = mSingleton;
+        if (a == null) return -1000;
+        try {
+            IntentFilter f = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            Intent i = Build.VERSION.SDK_INT >= 33 ? a.registerReceiver(null, f, Context.RECEIVER_NOT_EXPORTED)
+                                                   : a.registerReceiver(null, f);
+            return i == null ? -1000 : i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1000);
+        } catch (Exception e) {
+            return -1000;
+        }
+    }
+
+    // PowerManager.THERMAL_STATUS_*: 0 none, 1 light, 2 moderate, 3 severe ... -1 if unknown.
+    public static int thermalStatus() {
+        final Activity a = mSingleton;
+        if (a == null || Build.VERSION.SDK_INT < 29) return -1;
+        try {
+            PowerManager pm = (PowerManager) a.getSystemService(Context.POWER_SERVICE);
+            return pm == null ? -1 : pm.getCurrentThermalStatus();
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     public static String storageRoot() {

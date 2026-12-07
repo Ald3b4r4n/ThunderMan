@@ -84,6 +84,22 @@ bool publish_picture(const std::string& path, const std::string& name) {
     });
 }
 
+int battery_temp() {
+    return with_activity([](JNIEnv* env, jclass cls) -> int {
+        static jmethodID m = nullptr;
+        if (!m) m = env->GetStaticMethodID(cls, "batteryTemp", "()I");
+        return m ? int(env->CallStaticIntMethod(cls, m)) : -1000;
+    });
+}
+
+int thermal_status() {
+    return with_activity([](JNIEnv* env, jclass cls) -> int {
+        static jmethodID m = nullptr;
+        if (!m) m = env->GetStaticMethodID(cls, "thermalStatus", "()I");
+        return m ? int(env->CallStaticIntMethod(cls, m)) : -1;
+    });
+}
+
 void update_check(bool manual) {
     with_activity([&](JNIEnv* env, jclass cls) -> bool {
         jmethodID m = env->GetStaticMethodID(cls, "updateCheck", "(Z)V");

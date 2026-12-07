@@ -326,7 +326,12 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
         // "/JUN/JUN01.DTA"
         if (f.size() == 14 && f[0] == '/' && f[4] == '/' && f.compare(10, 4, ".DTA") == 0 && f.compare(1, 3, f, 5, 3) == 0 &&
             std::isdigit(u8(f[8])) && std::isdigit(u8(f[9]))) {
-            set_level(f.substr(5, 5));
+            const std::string id = f.substr(5, 5);
+            if (!in_level || id != level) {
+                entries++;
+                entry_frame = frame_no;
+            }
+            set_level(id);
             in_level = true;
             level_since = frame_no;
             cam_valid = false;
