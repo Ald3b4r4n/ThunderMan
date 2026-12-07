@@ -158,6 +158,71 @@ void Sh2::step() {
     cycle_budget -= 1;
 }
 
+// Decides whether [target, branch_pc] (plus the delay slot) is a pure polling
+// loop: only loads, register moves, tests and compares, and no register carries a
+// value from one pass to the next. Then every pass does the same thing until
+// memory changes, which only something outside this CPU can do.
+bool Sh2::idle_loop(u32 target, u32 branch_pc, bool has_slot) {
+    const u32 end = branch_pc + (has_slot ? 2 : 0);
+    u32 sum = 0;
+    for (u32 a = target; a <= end; a += 2) sum = sum * 31 + fetch(a);
+    IdleEntry& e = idle_cache_[(branch_pc >> 1) & 63];
+    if (e.pc == branch_pc && e.sum == sum) return e.idle;
+    e.pc = branch_pc;
+    e.sum = sum;
+    e.idle = false;
+
+    u32 written = 0, carried = 0;  // register bit masks
+    auto rd = [&](int reg) { if (!(written & (1u << reg))) carried |= 1u << reg; };
+    auto wr = [&](int reg) { written |= 1u << reg; };
+    for (u32 a = target; a <= end; a += 2) {
+        if (a == branch_pc) continue;  // the branch itself only reads T
+        const u16 op = fetch(a);
+        const int n = (op >> 8) & 0xF, m = (op >> 4) & 0xF;
+        switch (op >> 12) {
+        case 0x6:
+            switch (op & 0xF) {
+            case 0x0: case 0x1: case 0x2: case 0x3:   // mov.x @Rm,Rn / mov Rm,Rn
+            case 0xC: case 0xD: case 0xE: case 0xF:   // extu / exts
+                rd(m); wr(n); break;
+            default: return false;
+            }
+            break;
+        case 0x5: rd(m); wr(n); break;                                  // mov.l @(d,Rm),Rn
+        case 0x9: case 0xD: case 0xE: wr(n); break;                     // mov.w/l @(d,PC),Rn, mov #i,Rn
+        case 0x2:
+            if ((op & 0xF) == 0x8) { rd(n); rd(m); break; }             // tst Rm,Rn
+            if ((op & 0xF) == 0x9) { rd(n); rd(m); wr(n); break; }      // and Rm,Rn
+            return false;
+        case 0x3:
+            switch (op & 0xF) {
+            case 0x0: case 0x2: case 0x3: case 0x6: case 0x7: rd(n); rd(m); break;  // cmp/xx
+            default: return false;
+            }
+            break;
+        case 0x4:
+            if ((op & 0xFF) == 0x11 || (op & 0xFF) == 0x15) { rd(n); break; }  // cmp/pz, cmp/pl
+            return false;
+        case 0x8:
+            if (n == 0x4 || n == 0x5) { rd(m); wr(0); break; }          // mov.b/w @(d,Rm),R0
+            if (n == 0x8) { rd(0); break; }                              // cmp/eq #i,R0
+            return false;
+        case 0xC:
+            if (n == 0x4 || n == 0x5 || n == 0x6) { wr(0); break; }     // mov.x @(d,GBR),R0
+            if (n == 0x8) { rd(0); break; }                              // tst #i,R0
+            if (n == 0x9) { rd(0); wr(0); break; }                       // and #i,R0
+            return false;
+        case 0x0:
+            if (op == 0x0009) break;                                     // nop
+            if ((op & 0xF) >= 0xC && (op & 0xF) <= 0xE) { rd(0); rd(m); wr(n); break; }  // mov.x @(R0,Rm),Rn
+            return false;
+        default: return false;
+        }
+    }
+    e.idle = (written & carried) == 0;
+    return e.idle;
+}
+
 void Sh2::delay_slot(u32 target) {
     u16 op = fetch(pc + 2);
     in_slot_ = true;
@@ -475,16 +540,20 @@ void Sh2::exec(u16 op) {
         case 0x5: r[0] = u32(s32(s16(read16(RM + ((op & 0xF) << 1))))); return;
         case 0x8: SET_T(r[0] == u32(s32(s8(op & 0xFF)))); return;
         case 0x9:  // BT
-            if (TBIT) { pc = pc + 4 + (s32(s8(op & 0xFF)) << 1); branched_ = true; cycle_budget -= 2; }
-            return;
         case 0xB:  // BF
-            if (!TBIT) { pc = pc + 4 + (s32(s8(op & 0xFF)) << 1); branched_ = true; cycle_budget -= 2; }
+            if (TBIT == (n == 0x9)) {
+                const u32 b = pc, t = pc + 4 + (s32(s8(op & 0xFF)) << 1);
+                pc = t; branched_ = true; cycle_budget -= 2;
+                if (idle_skip) maybe_idle(t, b, false);
+            }
             return;
         case 0xD:  // BT/S
-            if (TBIT) { delay_slot(pc + 4 + (s32(s8(op & 0xFF)) << 1)); cycle_budget -= 1; }
-            return;
         case 0xF:  // BF/S
-            if (!TBIT) { delay_slot(pc + 4 + (s32(s8(op & 0xFF)) << 1)); cycle_budget -= 1; }
+            if (TBIT == (n == 0xD)) {
+                const u32 b = pc, t = pc + 4 + (s32(s8(op & 0xFF)) << 1);
+                delay_slot(t); cycle_budget -= 1;
+                if (idle_skip) maybe_idle(t, b, true);
+            }
             return;
         }
         break;

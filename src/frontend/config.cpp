@@ -124,8 +124,11 @@ void Config::load(const std::string& path) {
     get_b("cheat_health", cheat_health);
     get_b("cheat_jump", cheat_jump);
     { int jb = 0; get_i("jump_boost", jb, 2, 3); if (jb) jump_pct = jb * 100; }  // 0.4 setting
-    get_i("jump_pct", jump_pct, 150, 300);
+    get_i("jump_pct", jump_pct, 120, 300);
     get_b("cheat_powers", cheat_powers);
+    get_b("cheat_double_jump", cheat_double_jump);
+    get_b("cheat_heli", cheat_heli);
+    get_b("cheat_gold_fist", cheat_gold_fist);
     get_i("fsr_sharpness", fsr_sharpness, 0, 100);
     get_i("crt_mask", crt_mask, 0, 100);
     get_i("state_slot", state_slot, 1, kStateSlots);
@@ -164,6 +167,8 @@ void Config::save(const std::string& path) const {
     f << "stick_as_dpad=" << stick_as_dpad << "\ndeadzone=" << deadzone << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";
     f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
+    f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\ncheat_gold_fist=" << cheat_gold_fist
+      << "\n";
     f << "state_slot=" << state_slot << "\nauto_state=" << auto_state << "\n";
     f << "last_played=" << last_played << "\nlast_seconds=" << last_seconds << "\n";
     f << "last_frames=" << last_frames << "\nlast_fps=" << last_fps << "\n";

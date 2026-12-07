@@ -54,6 +54,9 @@ struct Saturn {
     Cheats cheats;
 
     u64 frame_count = 0;
+    // Development profiling (TM_PROF): nanoseconds spent per part since the last reset
+    bool profile = false;
+    double prof_ns[6]{};  // master SH-2, slave SH-2, VDP2 lines, SCSP, VDP1 frame change, other
     double audio_acc = 0.0;  // fractional SCSP samples owed
     std::string game_id;
 

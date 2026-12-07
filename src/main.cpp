@@ -13,6 +13,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <vector>
@@ -157,7 +158,12 @@ int main(int argc, char** argv) {
             sat->cheats.infinite_health = cs.find("health") != std::string::npos;
             sat->cheats.super_jump = cs.find("jump") != std::string::npos;
             if (cs.find("jump150") != std::string::npos) sat->cheats.jump_pct = 150;
+            if (cs.find("jump120") != std::string::npos) sat->cheats.jump_pct = 120;
+            if (cs.find("jump300") != std::string::npos) sat->cheats.jump_pct = 300;
+            sat->cheats.double_jump = cs.find("double") != std::string::npos;
             sat->cheats.all_powers = cs.find("powers") != std::string::npos;
+            sat->cheats.infinite_heli = cs.find("heli") != std::string::npos;
+            sat->cheats.golden_fist = cs.find("gold") != std::string::npos;
         }
         auto t0 = std::chrono::steady_clock::now();
         const auto script = parse_input_script(opt.input_script);
@@ -177,6 +183,39 @@ int main(int argc, char** argv) {
             if (std::sscanf(tr, "%d,%d,%1023s", &reads_from, &reads_to, path) == 3) reads_out = std::fopen(path, "w");
         }
         int cur_frame = 0;
+        // TM_TRACE_WRITES=ADDR,FILE: every CPU store that touches ADDR (any size),
+        // as "frame pc value-register-before".
+        std::FILE* writes_out = nullptr;
+        unsigned write_addr = 0;
+        if (const char* tw = std::getenv("TM_TRACE_WRITES")) {
+            char path[1024] = {};
+            if (std::sscanf(tw, "%x,%1023s", &write_addr, path) == 2) writes_out = std::fopen(path, "w");
+        }
+        if (writes_out) {
+            sat->msh2.trace = [&](Sh2& c, u32 pc, u16 op) {
+                const int n = (op >> 8) & 0xF, m = (op >> 4) & 0xF;
+                u32 addr = 0, val = 0;
+                int size = 0;
+                switch (op >> 12) {
+                case 0x2:
+                    if ((op & 0xF) <= 2) { addr = c.r[n]; size = 1 << (op & 3); val = c.r[m]; }                       // MOV.x Rm,@Rn
+                    else if ((op & 0xF) >= 4 && (op & 0xF) <= 6) { size = 1 << ((op & 0xF) - 4); addr = c.r[n] - size; val = c.r[m]; }
+                    break;
+                case 0x1: addr = c.r[n] + (op & 0xF) * 4; size = 4; val = c.r[m]; break;                               // MOV.L Rm,@(d,Rn)
+                case 0x8:
+                    if (n == 0) { addr = c.r[m] + (op & 0xF); size = 1; val = c.r[0]; }                                // MOV.B R0,@(d,Rn)
+                    else if (n == 1) { addr = c.r[m] + (op & 0xF) * 2; size = 2; val = c.r[0]; }                       // MOV.W R0,@(d,Rn)
+                    break;
+                case 0x0: if ((op & 0xF) >= 4 && (op & 0xF) <= 6) { size = 1 << ((op & 0xF) - 4); addr = c.r[0] + c.r[n]; val = c.r[m]; } break;
+                case 0xC:
+                    if (n <= 2) { size = 1 << n; addr = c.gbr + (op & 0xFF) * size; val = c.r[0]; }                      // MOV.x R0,@(d,GBR)
+                    break;
+                }
+                addr &= 0x07FFFFFF;
+                if (size && write_addr >= addr && write_addr < addr + u32(size))
+                    std::fprintf(writes_out, "%d %08X %08X size=%d at=%08X pr=%08X\n", cur_frame, pc, val, size, addr, c.pr);
+            };
+        }
         if (reads_out) {
             sat->msh2.trace = [&](Sh2& c, u32 pc, u16 op) {
                 if (cur_frame < reads_from || cur_frame > reads_to) return;
@@ -245,6 +284,13 @@ int main(int argc, char** argv) {
             mapper->dir = md;
             if (const char* ml = std::getenv("TM_MAP_LEVEL")) { mapper->set_level(ml); mapper->in_level = true; }
         }
+        sat->profile = std::getenv("TM_PROF") != nullptr;
+        // TM_PC_HIST: most executed instructions of both CPUs (for idle-loop hunting)
+        std::map<u32, u64> pc_hist[2];
+        if (std::getenv("TM_PC_HIST")) {
+            sat->msh2.trace = [&](Sh2&, u32 pc, u16) { pc_hist[0][pc]++; };
+            sat->ssh2.trace = [&](Sh2&, u32 pc, u16) { pc_hist[1][pc]++; };
+        }
         for (int f = first_frame; f < opt.headless_frames; f++) {
             cur_frame = f + 1;
             u16 pad = 0;
@@ -272,6 +318,20 @@ int main(int argc, char** argv) {
                 while ((n = sat->scsp.pull_audio(abuf, 2048)) != 0)
                     if (!opt.dump_audio.empty()) audio_rec.insert(audio_rec.end(), abuf, abuf + n * 2);
             }
+            if (const char* w = std::getenv("TM_WATCH")) {  // ADDR:SIZE,... printed every frame
+                std::string line = "watch " + std::to_string(f + 1);
+                std::stringstream ws(w);
+                std::string item;
+                while (std::getline(ws, item, ',')) {
+                    unsigned addr = 0, size = 1;
+                    std::sscanf(item.c_str(), "%x:%u", &addr, &size);
+                    const u32 v = size == 4 ? sat->bus.read32(addr) : size == 2 ? sat->bus.read16(addr) : sat->bus.read8(addr);
+                    char buf[32];
+                    std::snprintf(buf, sizeof(buf), " %X", v);
+                    line += buf;
+                }
+                std::fprintf(stderr, "%s\n", line.c_str());
+            }
             if (std::getenv("TM_TRACE_FILES")) {  // which disc file each CD read starts in
                 static u32 last = 0;
                 const u32 fad = sat->cd.last_play_start();
@@ -292,7 +352,8 @@ int main(int argc, char** argv) {
                 if (!opt.dump_frame.empty()) write_ppm(*sat, frame_path(opt.dump_frame, f + 1));
                 if (const char* wf = std::getenv("TM_DUMP_WRAM")) {  // high work RAM, for cheat research
                     std::vector<u8> ram(0x100000);
-                    for (u32 i = 0; i < 0x100000; i++) ram[i] = sat->bus.read8(0x06000000 + i);
+                    const u32 base = std::getenv("TM_DUMP_LOW") ? 0x00200000 : 0x06000000;  // low or high work RAM
+                    for (u32 i = 0; i < 0x100000; i++) ram[i] = sat->bus.read8(base + i);
                     std::ofstream o(u8_to_path(frame_path(wf, f + 1)), std::ios::binary);
                     o.write(reinterpret_cast<const char*>(ram.data()), std::streamsize(ram.size()));
                 }
@@ -326,6 +387,25 @@ int main(int argc, char** argv) {
             }
         }
         if (reads_out) std::fclose(reads_out);
+        for (int c = 0; c < 2; c++) {
+            if (pc_hist[c].empty()) continue;
+            std::vector<std::pair<u64, u32>> v;
+            u64 total = 0;
+            for (auto& [pc, n] : pc_hist[c]) { v.push_back({n, pc}); total += n; }
+            std::sort(v.rbegin(), v.rend());
+            std::fprintf(stderr, "pc hist %s: %llu instructions\n", c ? "slave" : "master", (unsigned long long)total);
+            for (size_t i = 0; i < v.size() && i < 16; i++)
+                std::fprintf(stderr, "  %08X %5.1f%%\n", v[i].second, 100.0 * double(v[i].first) / double(total));
+        }
+        if (sat->profile) {
+            const char* names[6] = {"master SH-2", "slave SH-2", "VDP2 lines", "SCSP+68k", "VDP1 draw", "other"};
+            double total = 0;
+            for (double v : sat->prof_ns) total += v;
+            for (int i = 0; i < 6; i++)
+                std::fprintf(stderr, "prof: %-12s %7.2f ms/frame  %5.1f%%\n", names[i], sat->prof_ns[i] / 1e6 / std::max(1, opt.headless_frames - first_frame),
+                             100.0 * sat->prof_ns[i] / std::max(total, 1.0));
+        }
+        if (writes_out) std::fclose(writes_out);
         if (mapper) {
             mapper->flush();
             std::fprintf(stderr, "map: level=%s in_level=%d cam=%d,%d ray=%d,%d size=%dx%d\n", mapper->level.c_str(),

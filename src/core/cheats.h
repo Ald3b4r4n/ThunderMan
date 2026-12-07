@@ -16,28 +16,56 @@ struct Cheats {
     bool infinite_lives = false;   // a lost life is given back
     bool infinite_health = false;  // a lost hit point is given back
     bool super_jump = false;       // jumps start faster, so they go much higher
-    int jump_pct = 200;            // super jump: take-off speed in % (150, 200, 300)
+    int jump_pct = 200;            // super jump: take-off speed in % (120, 150, 200, 300)
+    bool double_jump = false;      // a second jump in the air
     bool all_powers = false;       // every Betilla power, kept for good
+    bool infinite_heli = false;    // the helicopter hovers: no falling, Up climbs
+    bool golden_fist = false;      // every punch throws the golden fist
 
     bool active = false;           // set by the runtime when the disc is T-17701G
 
-    void apply(Bus& bus);
+    void apply(Bus& bus, u16 pad);  // pad: Saturn pad bits held this frame
     void sync_state(StateIO& io);
-    void reset() { last_lives_ = last_health_ = -1; last_vy_ = 0; }
+    void reset() { last_lives_ = last_health_ = -1; last_vy_ = 0; heli_y_ = kNoHeli; last_pad_ = 0; air_jump_used_ = was_in_air_ = gold_set_ = false; }
 
     // Rayman (USA) work RAM layout (high work RAM, big-endian words)
     static constexpr u32 kLives = 0x060A6D20;    // lives left
-    static constexpr u32 kHealth = 0x060A6D24;   // hit points
+    // Rayman's object (the game's "ray") starts at 0x060A6D30
+    static constexpr u32 kRayMainState = 0x060A6D86;  // 2 = in the air
+    static constexpr u32 kRaySubState = 0x060A6D88;   // in the air: 3, 4, 5 = helicopter
+    static constexpr u32 kHeliTimer = 0x060ACFCC;     // helicopter frames left (-1 = off)
+    static constexpr s16 kHeliTime = 50;
+    // Rayman's sprite y when his head reaches the top of the level: jumps that
+    // the cheats make stronger stop there instead of leaving the level.
+    static constexpr s16 kRayTopY = 220;
+    static constexpr s16 kAirJumpVy = -7;            // double jump take-off speed
+    static constexpr u32 kHitPoints = 0x060A6D90;     // real hit points (the HUD copies them)
+    // RAY_HIT: "add #-1,r1" that takes one hit point away; the cheat turns it into a nop
+    static constexpr u32 kHitDecrement = 0x06060EBE;
+    static constexpr u32 kRayY = 0x060A6D4E;     // Rayman y position, level pixels
     static constexpr u32 kRayVy = 0x060A6D5E;    // Rayman vertical speed, px/frame (negative = up)
     // Power bits (RayEvts, most significant bit first)
     static constexpr u32 kPowersA = 0x060ACFC4;
     static constexpr u32 kPowersB = 0x060ACFC5;
     static constexpr u8 kFist = 0x80, kHang = 0x40, kHelicopter = 0x20, kSuperHelicopter = 0x10, kSeed = 0x02, kGrab = 0x01;
     static constexpr u8 kRun = 0x80;
+    // The fist is one of the level's objects (0x70 bytes each): the object table
+    // starts at the address in kObjects and kFistIndex holds the fist's number.
+    static constexpr u32 kObjects = 0x060A4C20;
+    static constexpr u32 kFistIndex = 0x060AB9A4;
+    static constexpr u32 kObjSize = 0x70;
+    static constexpr u32 kObjInitSub = 0x59;  // state a throw starts in: 1 = normal fist, 8 = golden fist
+    static constexpr u8 kNormalFist = 1, kGoldenFist = 8;
 
 private:
     int last_lives_ = -1, last_health_ = -1;
     s16 last_vy_ = 0;
+    static constexpr s16 kNoHeli = -32768;
+    s16 heli_y_ = kNoHeli;           // infinite helicopter: height being held
+    u16 last_pad_ = 0;
+    bool air_jump_used_ = false;     // double jump: already used in this jump
+    bool was_in_air_ = false;
+    bool gold_set_ = false;          // golden fist: the cheat changed the fist
 };
 
 }  // namespace thunder

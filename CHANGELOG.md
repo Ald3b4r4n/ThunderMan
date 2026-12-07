@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.0 - 2026-12-07
+
+New cheats, a real infinite health cheat, and about twice the emulation speed.
+
+- Cheats:
+  - **Golden fist**: every punch throws the golden fist.
+  - **Infinite helicopter**: the helicopter never runs out and holds its height;
+    Up climbs, Down sinks.
+  - **Double jump**: a second jump in the air. With the helicopter power, the press
+    after that starts the helicopter.
+  - Super jump has a 1.2x choice (now 1.2x / 1.5x / 2x / 3x). Boosted jumps stop at
+    the top of the level instead of carrying Rayman off screen.
+- Infinite health fixed: 0.5 only kept the hit-point display full. Hits now still
+  knock Rayman back but never take a hit point away.
+- Speed: emulation takes about half the time per frame (VDP2 tile lookup without
+  divisions, and both SH-2s skip their idle wait loops). This removes the stutter
+  seen with every renderer, Vulkan included. The picture is unchanged.
+- Maps: the level layer is copied less often and only when it matches the picture
+  on screen, so fades and deaths no longer leave stale tiles on the map.
+- Headless development hooks: `TM_WATCH`, `TM_TRACE_WRITES`, `TM_PC_HIST`,
+  `TM_PROF`, `TM_DUMP_LOW`, `TM_MAP_LEVEL`, `TM_MAP_DEBUG`.
+
 ## 0.5.0 - 2026-12-07
 
 GPU shader filters, save states, level and world maps, more cheats.

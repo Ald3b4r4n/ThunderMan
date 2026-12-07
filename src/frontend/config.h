@@ -67,8 +67,11 @@ struct Config {
     bool cheat_lives = false;
     bool cheat_health = false;
     bool cheat_jump = false;
-    int jump_pct = 200;         // super jump take-off speed, % (150, 200, 300)
+    int jump_pct = 200;         // super jump take-off speed, % (120, 150, 200, 300)
     bool cheat_powers = false;
+    bool cheat_double_jump = false;
+    bool cheat_heli = false;    // infinite helicopter
+    bool cheat_gold_fist = false;
 
     // Save states
     int state_slot = 1;         // 1..kStateSlots, used by the quick save/load keys

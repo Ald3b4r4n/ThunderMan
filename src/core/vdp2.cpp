@@ -59,7 +59,7 @@ void Vdp2::begin_frame() {
 }
 
 u32 Vdp2::cram_color(u32 index) const {
-    switch ((reg(0x0E) >> 12) & 3) {
+    switch ((regs_[0x0E >> 1] >> 12) & 3) {
     case 2: case 3: {
         const u8* p = &cram_[(index & 0x3FF) * 4];
         return u32(p[3]) | (u32(p[2]) << 8) | (u32(p[1]) << 16);  // stored as 0BGR (bytes 00 BB GG RR)
@@ -209,21 +209,30 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
     const u32 plane_mask = plsz == 3 ? ~3u : plsz == 1 ? ~1u : ~0u;
     const int cell_shift = chcn == 0 ? 5 : chcn == 1 ? 6 : chcn <= 3 ? 7 : 8;  // bytes per 8x8 cell
 
-    const int py = ((py_full % map_h) + map_h) % map_h;
+    // Every size here is a power of two: use masks and shifts in the pixel loop.
+    const int psh = chsz ? 4 : 3;
+    const int pw_sh = plane_w == 1024 ? 10 : 9, ph_sh = plane_h == 1024 ? 10 : 9;
+    const int pages_per_row_sh = pw_sh - 9;  // pages across a plane: 1 or 2
+    const int py = py_full & (map_h - 1);
+    const int pidx_y = (py >> ph_sh) * 2;
+    const int ly = py & (plane_h - 1);
+    const int oy = ly & 511;
+    const u32 page_row = u32(ly >> 9) << pages_per_row_sh;
+    const u32 pn_row = u32((oy >> psh) * ppr);
     s64 fx = sx;
     // Cache the last pattern to avoid re-decoding for each pixel
     u32 last_pn_addr = 0xFFFFFFFF;
     u32 charnum = 0, palette = 0;
     bool hf = false, vf = false;
     for (int x = 0; x < W; x++, fx += zx) {
-        const int px = ((int(fx >> 16) % map_w) + map_w) % map_w;
-        const int pidx = (py / plane_h) * 2 + (px / plane_w);
+        const int px = int(fx >> 16) & (map_w - 1);
+        const int pidx = pidx_y + (px >> pw_sh);
         const u32 plane_num = ((u32(mapofs) << 6) | planes[pidx]) & plane_mask;
-        const int lx = px % plane_w, ly = py % plane_h;
-        const u32 page_idx = u32((ly / 512) * (plane_w / 512) + (lx / 512));
+        const int lx = px & (plane_w - 1);
+        const u32 page_idx = page_row + u32(lx >> 9);
         const u32 page_addr = plane_num * page_bytes + page_idx * page_bytes;
-        const int ox = lx % 512, oy = ly % 512;
-        const u32 pn_addr = (page_addr + u32((oy / psz) * ppr + (ox / psz)) * pnd_size) & 0x7FFFF;
+        const int ox = lx & 511;
+        const u32 pn_addr = (page_addr + (pn_row + u32(ox >> psh)) * u32(pnd_size)) & 0x7FFFF;
         if (pn_addr != last_pn_addr) {
             last_pn_addr = pn_addr;
             if (!pn1) {
@@ -249,7 +258,7 @@ void Vdp2::draw_nbg(int n, int y, Pixel* out) {
                 }
             }
         }
-        int dx = ox % psz, dy = oy % psz;
+        int dx = ox & (psz - 1), dy = oy & (psz - 1);
         if (hf) dx = psz - 1 - dx;
         if (vf) dy = psz - 1 - dy;
         u32 cell = 0;

@@ -1,5 +1,6 @@
 // ThunderMan - machine wiring and scheduler
 #include "core/saturn.h"
+#include <chrono>
 
 namespace thunder {
 
@@ -58,6 +59,15 @@ void Saturn::start_slave() {
 }
 
 void Saturn::run_frame() {
+    using clk = std::chrono::steady_clock;
+    const bool pf = profile;
+    clk::time_point pt = pf ? clk::now() : clk::time_point{};
+    auto lap = [&](int k) {
+        if (!pf) return;
+        const clk::time_point t = clk::now();
+        prof_ns[k] += double(std::chrono::duration_cast<std::chrono::nanoseconds>(t - pt).count());
+        pt = t;
+    };
     const int vis_h = vdp2.height();
     const double line_seconds = 1.0 / (kFrameHz * kLinesPerFrame);
     for (int line = 0; line < kLinesPerFrame; line++) {
@@ -71,33 +81,44 @@ void Saturn::run_frame() {
         }
         if (line == vis_h) {
             vdp2.vblank = true;
+            lap(5);
             vdp1.frame_change();
+            lap(4);
             scu.on_vblank_in();
         }
 
         // Active part of the line: interleave both CPUs in small slices
         constexpr int kSlice = 64;
         const int active = kCyclesPerLine - 300;
+        lap(5);
         for (int c = 0; c < active; c += kSlice) {
             msh2.run(kSlice);
+            lap(0);
             if (ssh2.enabled) ssh2.run(kSlice);
+            lap(1);
         }
         if (line < vis_h) vdp2.render_line(line);
+        lap(2);
 
         vdp2.hblank = true;
         scu.on_hblank_in(line);
+        lap(5);
         for (int c = 0; c < 300; c += kSlice) {
             msh2.run(kSlice);
+            lap(0);
             if (ssh2.enabled) ssh2.run(kSlice);
+            lap(1);
         }
         smpc.tick();
         cd.tick(line_seconds);
         audio_acc += Scsp::kSampleRate * line_seconds;
         const int samples = int(audio_acc);
         audio_acc -= samples;
+        lap(5);
         scsp.run_samples(samples);
+        lap(3);
     }
-    cheats.apply(bus);
+    cheats.apply(bus, smpc.pad[0]);
     frame_count++;
 }
 

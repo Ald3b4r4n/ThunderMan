@@ -837,18 +837,28 @@ void page_cheats(App& app) {
     }
     ImGui::Dummy(ImVec2(0, 4));
     cheat_card(app, "lives", "Infinite lives", "Losing a life gives it straight back: the counter never goes down.", &c.cheat_lives);
-    cheat_card(app, "health", "Infinite health", "Hits never take away hit points.", &c.cheat_health);
+    cheat_card(app, "health", "Infinite health", "Hits still knock Rayman back, but never take away a hit point.",
+               &c.cheat_health);
     cheat_card(app, "powers", "All powers",
                "Betilla's powers from the start, kept for good: telescopic fist, hanging on ledges, "
                "swinging from rings, helicopter hair, running.", &c.cheat_powers);
+    cheat_card(app, "gold", "Golden fist", "Every punch throws the golden fist.", &c.cheat_gold_fist);
+    cheat_card(app, "heli", "Infinite helicopter",
+               "The helicopter never runs out and holds its height: Up climbs, Down sinks. Needs the helicopter power.",
+               &c.cheat_heli);
+    cheat_card(app, "double", "Double jump",
+               "Press jump again in the air to jump once more. With the helicopter power, the press after that "
+               "starts the helicopter.", &c.cheat_double_jump);
     cheat_card(app, "jump", "Super jump", "Every jump launches Rayman higher.", &c.cheat_jump);
     if (c.cheat_jump) {
         ImGui::Indent(16 * app.ui_scale);
-        static const char* const kBoost[] = {"1.5x", "2x", "3x"};
-        static const int kPct[] = {150, 200, 300};
-        int b = c.jump_pct >= 300 ? 2 : c.jump_pct >= 200 ? 1 : 0;
-        if (segmented("boost", kBoost, 3, &b, 460 * app.ui_scale)) { c.jump_pct = kPct[b]; c.save(app.cfg_path); }
-        muted("How much faster Rayman leaves the ground. 2x jumps about 2.5 times as high.");
+        static const char* const kBoost[] = {"1.2x", "1.5x", "2x", "3x"};
+        static const int kPct[] = {120, 150, 200, 300};
+        int b = c.jump_pct >= 300 ? 3 : c.jump_pct >= 200 ? 2 : c.jump_pct >= 150 ? 1 : 0;
+        const float w = std::min(560 * app.ui_scale, ImGui::GetContentRegionAvail().x);
+        if (segmented("boost", kBoost, 4, &b, w)) { c.jump_pct = kPct[b]; c.save(app.cfg_path); }
+        muted("How much faster Rayman leaves the ground. 2x jumps about 2.5 times as high; "
+              "no jump goes past the top of the level.");
         ImGui::Unindent(16 * app.ui_scale);
     }
 }

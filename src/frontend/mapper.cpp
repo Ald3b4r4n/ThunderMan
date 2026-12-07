@@ -194,36 +194,47 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
     // While the game still loads files the layer holds half-written tiles.
     if (frame_no - last_read_frame_ < kSettleFrames) return;
 
-    // Copy the layer a few times a second, and whenever the camera moved far.
+    // The picture on screen was drawn with the scroll of the frame before.
     const int sx = s.vdp2.scroll_x(0), sy = s.vdp2.scroll_y(0);
-    const bool moved = std::abs(sx - last_scroll_x_) >= 32 || std::abs(sy - last_scroll_y_) >= 32;
-    if (!moved && (frame_no % 6) != 0) return;
+    auto wrap = [](int d) { d %= kPlane; return d >= kPlane / 2 ? d - kPlane : d < -kPlane / 2 ? d + kPlane : d; };
+    const int step_x = wrap(sx - prev_sx_), step_y = wrap(sy - prev_sy_);
+    prev_sx_ = sx;
+    prev_sy_ = sy;
+
+    // Copy the layer a few times a second, more often while the camera moves fast,
+    // but never on back-to-back frames (it costs about as much as drawing one).
+    const bool moved = std::abs(wrap(sx - last_scroll_x_)) >= 32 || std::abs(wrap(sy - last_scroll_y_)) >= 32;
+    if (frame_no - last_capture_ < 3 || (!moved && frame_no % 8 != 0)) return;
+    last_capture_ = frame_no;
     last_scroll_x_ = sx;
     last_scroll_y_ = sy;
     s.vdp2.render_layer(0, layer_);
 
     // Only copy what the player really sees. During fades (a lost life, the end of
     // a level) the screen goes dark while the layer still holds stale tiles: then
-    // the layer no longer matches the picture on screen.
-    // The picture on screen was drawn with the scroll of the frame before, so
-    // allow a few pixels of camera movement between the two.
+    // the layer no longer matches the picture on screen. Compare a sparse grid,
+    // allowing for the camera step since the picture was drawn (and a pixel more).
     const int fw = s.vdp2.frame_w, fh = s.vdp2.frame_h;
-    constexpr int kShift = 8, kStep = 4;
-    size_t best = 0, opaque = 0;
-    for (int dy = -kShift; dy <= kShift; dy++)
-        for (int dx = -kShift; dx <= kShift; dx++) {
-            size_t n = 0, same = 0;
-            for (int y = kShift; y < fh - kShift; y += kStep)
-                for (int x = kShift; x < fw - kShift; x += kStep) {
-                    const u32 p = layer_[size_t(y) * fw + x];
-                    if (!(p >> 24)) continue;
-                    n++;
-                    if (((p ^ s.vdp2.frame[size_t(y + dy) * Vdp2::kMaxW + x + dx]) & 0xFFFFFF) == 0) same++;
-                }
-            opaque = n;
-            best = std::max(best, same);
-        }
-    if (opaque == 0 || best * 10 < opaque * 6) return;
+    constexpr int kMargin = 12, kStep = 6;
+    auto matches = [&](int dx, int dy) {
+        size_t n = 0, same = 0;
+        for (int y = kMargin; y < fh - kMargin; y += kStep)
+            for (int x = kMargin; x < fw - kMargin; x += kStep) {
+                const u32 p = layer_[size_t(y) * fw + x];
+                if (!(p >> 24)) continue;
+                n++;
+                if (((p ^ s.vdp2.frame[size_t(y + dy) * Vdp2::kMaxW + x + dx]) & 0xFFFFFF) == 0) same++;
+            }
+        return n > 0 && same * 10 >= n * 6;
+    };
+    bool ok = false;
+    for (const auto& [bx, by] : {std::pair<int, int>{step_x, step_y}, {0, 0}}) {
+        if (std::abs(bx) > kMargin - 1 || std::abs(by) > kMargin - 1) continue;
+        for (int dy = -1; dy <= 1 && !ok; dy++)
+            for (int dx = -1; dx <= 1 && !ok; dx++) ok = matches(bx + dx, by + dy);
+        if (ok) break;
+    }
+    if (!ok) return;
 
     map.paint(cam_x, cam_y, layer_.data(), s.vdp2.frame_w, s.vdp2.frame_h);
 }

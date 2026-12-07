@@ -63,6 +63,8 @@ private:
     u64 last_read_frame_ = 0;
     std::vector<u32> layer_;
     int last_scroll_x_ = -1, last_scroll_y_ = -1;
+    int prev_sx_ = 0, prev_sy_ = 0;
+    u64 last_capture_ = 0;
 };
 
 }  // namespace thunder

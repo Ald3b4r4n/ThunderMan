@@ -53,7 +53,7 @@ Menu pages:
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete |
 | Map | Level map drawn while you play (zoom, pan, camera and Rayman marker) and the world map with every level seen so far |
-| Cheats | Infinite lives, infinite health, all powers, super jump (1.5x / 2x / 3x) |
+| Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
 | Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, CD speed, resume point |

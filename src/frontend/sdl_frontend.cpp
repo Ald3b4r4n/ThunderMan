@@ -112,6 +112,9 @@ void App::apply_cheats() {
     s.cheats.super_jump = cfg.cheat_jump;
     s.cheats.jump_pct = cfg.jump_pct;
     s.cheats.all_powers = cfg.cheat_powers;
+    s.cheats.double_jump = cfg.cheat_double_jump;
+    s.cheats.infinite_heli = cfg.cheat_heli;
+    s.cheats.golden_fist = cfg.cheat_gold_fist;
 }
 
 // ---------------------------------------------------------------- session
@@ -439,6 +442,7 @@ int run_sdl(Saturn& s, Options& opt) {
     const int menu_at = env_int("TM_UI_MENU_AT", -1), exit_at = env_int("TM_UI_EXIT_AT", -1);
     app.page = std::clamp(env_int("TM_UI_PAGE", 0), 0, PAGE_COUNT - 1);
     int loop_no = 0;
+    const bool perf = std::getenv("TM_UI_PERF") != nullptr;
 
     Uint64 next = SDL_GetTicksNS();
     Uint64 fps_t0 = next;
@@ -589,6 +593,7 @@ int run_sdl(Saturn& s, Options& opt) {
             }
         }
 
+        const Uint64 emu_t1 = SDL_GetTicksNS();
         // Video: game frame (frozen while the menu is open), then the UI on top
         SDL_SetRenderDrawColor(app.ren, 0, 0, 0, 255);
         SDL_RenderClear(app.ren);
@@ -611,10 +616,27 @@ int run_sdl(Saturn& s, Options& opt) {
         if (loop_no == menu_at) { set_menu(app, true); app.page = std::clamp(env_int("TM_UI_PAGE", 0), 0, PAGE_COUNT - 1); }
         if (loop_no == env_int("TM_UI_RESET_AT", -1)) app.req_boot = true;
         if (loop_no == exit_at) app.running = false;
+        const Uint64 draw_t1 = SDL_GetTicksNS();
         SDL_RenderPresent(app.ren);
 
         // Pacing and statistics
         Uint64 now = SDL_GetTicksNS();
+        if (perf) {  // TM_UI_PERF: per-second timing breakdown on stderr
+            static double emu_sum = 0, draw_sum = 0, pres_sum = 0, emu_max = 0, loop_max = 0;
+            static int n = 0, over = 0;
+            static Uint64 last_loop = now, t0 = now;
+            const double e = (emu_t1 - frame_t0) / 1e6, d = (draw_t1 - emu_t1) / 1e6, p = (now - draw_t1) / 1e6, l = (now - last_loop) / 1e6;
+            emu_sum += e; draw_sum += d; pres_sum += p; emu_max = std::max(emu_max, e); loop_max = std::max(loop_max, l);
+            if (l > 20.0) over++;
+            last_loop = now;
+            if (++n, now - t0 >= 1000000000ull) {
+                std::fprintf(stderr, "perf: %d loops  emu %.2f (max %.2f)  draw %.2f  present %.2f ms  loop max %.1f ms  >20ms: %d\n", n,
+                             emu_sum / n, emu_max, draw_sum / n, pres_sum / n, loop_max, over);
+                emu_sum = draw_sum = pres_sum = emu_max = loop_max = 0;
+                n = over = 0;
+                t0 = now;
+            }
+        }
         if (emulate) {
             app.play_seconds += double(now - frame_t0) / 1e9;  // refined below with the sleep
             fps_frames++;

@@ -55,12 +55,27 @@ public:
 
     // Pushes an exception frame and vectors through VBR.
     void raise_exception(u32 vector, int new_imask = -1);
+    u64 idle_cycles = 0;       // cycles given up in idle loops (statistics)
+    bool idle_skip = true;
 
 private:
     void exec(u16 op);
     void delay_slot(u32 target);
     void check_interrupts();
     u16 fetch(u32 a);
+
+    // Idle-loop skipping: a short backward branch whose loop only reads memory and
+    // tests it (waiting for an interrupt, the other CPU or DMA) gives up the rest of
+    // the current time slice instead of spinning through it.
+    bool idle_loop(u32 target, u32 branch_pc, bool has_slot);
+    void maybe_idle(u32 target, u32 branch_pc, bool has_slot) {
+        if (target < branch_pc && branch_pc - target <= 16 && idle_loop(target, branch_pc, has_slot) && cycle_budget > 0) {
+            idle_cycles += u64(cycle_budget);
+            cycle_budget = 0;
+        }
+    }
+    struct IdleEntry { u32 pc = 0xFFFFFFFF, sum = 0; bool idle = false; };
+    IdleEntry idle_cache_[64];
 
     void op_div1(int n, int m);
     void op_macl(int n, int m);
