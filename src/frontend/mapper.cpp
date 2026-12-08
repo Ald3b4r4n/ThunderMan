@@ -25,6 +25,13 @@ constexpr u32 kMapData = 0x060A89B0;    // block map: width, height (s16), count
 constexpr u32 kTilePalette = 0x060A85A0;  // one byte per tile: which colour bank it uses
 constexpr int kBlock = 16;
 constexpr int kMaxTries = 8;
+// How far from its estimate the screen is looked for, in blocks: around the game's
+// camera, then around Rayman.
+constexpr int kNearCamera = 8;
+constexpr int kNearRayX = 14, kNearRayY = 10;
+constexpr int kNoBase = -0x10000;
+// While a whole map is shown, how often the camera is checked against the screen.
+constexpr u64 kTrackEvery = 30;
 // NBG0 is a 512x512 plane
 constexpr int kPlane = 512;
 // Frames to wait after the last disc file read before copying the layer.
@@ -36,6 +43,94 @@ constexpr const char* kFullListMark = "# drawn after loading";
 bool in_work_ram(u32 a, u32 len) {
     a &= 0x07FFFFFF;
     return (a >= 0x06000000 && a + len <= 0x06100000) || (a >= 0x00200000 && a + len <= 0x00300000);
+}
+
+int floor_div(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+struct BlockMap {
+    int w = 0, h = 0;
+    u32 ptr = 0;
+    bool read(Saturn& s) {
+        w = s16(s.bus.read16(kMapData));
+        h = s16(s.bus.read16(kMapData + 2));
+        const u32 count = s.bus.read32(kMapData + 4);
+        ptr = s.bus.read32(kMapData + 8) & 0x07FFFFFF;
+        return w > 0 && h > 0 && w <= 4096 && h <= 4096 && count == u32(w) * u32(h) && in_work_ram(ptr, count * 4);
+    }
+    u32 tile(Saturn& s, int bx, int by) const { return s.bus.read16(ptr + (u32(by) * u32(w) + u32(bx)) * 4) & 0x7FF; }
+};
+
+struct Sample { u32 t; Vdp2::PatternName pn; };
+
+// Where the screen is in the level. The game's camera variables follow the scroll of
+// the block layer, but that layer is a ring the blocks are written into as the camera
+// moves, and where the ring starts in the level is not kept with them: in Moskito's
+// Nest the screen is 64 pixels right of the camera, after some doors or lost lives it
+// is thousands of pixels away. Block columns fall on pattern columns, so the screen is
+// at the layer's scroll plus a whole number of blocks; the right number is the one that
+// makes the patterns on screen follow the tile numbers of the block map (pattern =
+// base + tile * units). Searched within `range` blocks of the estimate, nearest first.
+// With `base` given only that base counts.
+bool locate(Saturn& s, const BlockMap& bm, int est_x, int est_y, int range_x, int range_y, int& base, int& view_x,
+            int& view_y, std::vector<Sample>* samples) {
+    Vdp2& v = s.vdp2;
+    const int sx = v.scroll_x(0), sy = v.scroll_y(0);
+    const int fw = v.frame_w, fh = v.frame_h;
+    const int units = v.pattern_units(0);
+    // The pattern in the middle of each cell on screen, by cell (in scroll space)
+    struct Spot { int cx, cy; Vdp2::PatternName pn; };
+    std::vector<Spot> spots;
+    const int x0 = ((kBlock / 2 - sx) % kBlock + kBlock) % kBlock, y0 = ((kBlock / 2 - sy) % kBlock + kBlock) % kBlock;
+    for (int y = y0; y < fh; y += kBlock)
+        for (int x = x0; x < fw; x += kBlock) {
+            Vdp2::PatternName pn;
+            if (v.pattern_at(0, sx + x, sy + y, pn) != kBlock) return false;
+            spots.push_back({floor_div(sx + x, kBlock), floor_div(sy + y, kBlock), pn});
+        }
+    const int kx0 = floor_div(est_x - sx + kBlock / 2, kBlock), ky0 = floor_div(est_y - sy + kBlock / 2, kBlock);
+    std::vector<std::pair<int, int>> shifts;
+    for (int oy = -range_y; oy <= range_y; oy++)
+        for (int ox = -range_x; ox <= range_x; ox++) shifts.push_back({ox, oy});
+    std::stable_sort(shifts.begin(), shifts.end(), [](const auto& a, const auto& b) {
+        return std::abs(a.first) + std::abs(a.second) < std::abs(b.first) + std::abs(b.second);
+    });
+    int best = 0, best_kx = 0, best_ky = 0, best_base = 0;
+    std::vector<int> bases;
+    for (const auto& [ox, oy] : shifts) {
+        const int kx = kx0 + ox, ky = ky0 + oy;
+        bases.clear();
+        if (base != kNoBase) bases.push_back(base);
+        int n = 0;
+        for (const Spot& sp : spots) {
+            const int bx = sp.cx + kx, by = sp.cy + ky;
+            if (bx < 0 || by < 0 || bx >= bm.w || by >= bm.h) continue;
+            n++;
+            if (base == kNoBase && bases.size() < 4) {
+                const int b = int(sp.pn.charnum) - int(bm.tile(s, bx, by)) * units;
+                if (std::find(bases.begin(), bases.end(), b) == bases.end()) bases.push_back(b);
+            }
+        }
+        if (n < 20) continue;
+        for (const int b : bases) {
+            int hits = 0;
+            for (const Spot& sp : spots) {
+                const int bx = sp.cx + kx, by = sp.cy + ky;
+                if (bx < 0 || by < 0 || bx >= bm.w || by >= bm.h) continue;
+                hits += int(sp.pn.charnum) - int(bm.tile(s, bx, by)) * units == b;
+            }
+            if (hits * 10 >= n * 7 && hits > best) { best = hits; best_kx = kx; best_ky = ky; best_base = b; }
+        }
+    }
+    if (!best) return false;
+    base = best_base;
+    view_x = sx + best_kx * kBlock;
+    view_y = sy + best_ky * kBlock;
+    if (samples)
+        for (const Spot& sp : spots) {
+            const int bx = sp.cx + best_kx, by = sp.cy + best_ky;
+            if (bx >= 0 && by >= 0 && bx < bm.w && by < bm.h) samples->push_back({bm.tile(s, bx, by), sp.pn});
+        }
+    return true;
 }
 
 }  // namespace
@@ -205,35 +300,25 @@ void Mapper::save_full_list() {
 // every tile of the level as a pattern, at a fixed distance from the tile number, in the
 // colour bank the game's tile table gives. That distance and the banks are measured on
 // the blocks on screen right now, and the result has to match the screen.
+// Near the game's camera first, then near Rayman (see locate): each is checked against
+// the screen.
 bool Mapper::build_full(Saturn& s) {
-    Vdp2& v = s.vdp2;
-    const int w = s16(s.bus.read16(kMapData)), h = s16(s.bus.read16(kMapData + 2));
-    const u32 count = s.bus.read32(kMapData + 4), ptr = s.bus.read32(kMapData + 8) & 0x07FFFFFF;
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || count != u32(w) * u32(h) || !in_work_ram(ptr, count * 4)) return false;
-    auto tile = [&](int bx, int by) -> u32 { return s.bus.read16(ptr + (u32(by) * u32(w) + u32(bx)) * 4) & 0x7FF; };
+    return build_full_near(s, cam_x, cam_y, kNearCamera, kNearCamera) ||
+           build_full_near(s, ray_x - s.vdp2.frame_w / 2, ray_y - s.vdp2.frame_h / 2, kNearRayX, kNearRayY);
+}
 
-    const int sx = v.scroll_x(0), sy = v.scroll_y(0);
+bool Mapper::build_full_near(Saturn& s, int est_x, int est_y, int range_x, int range_y) {
+    Vdp2& v = s.vdp2;
+    BlockMap bm;
+    if (!bm.read(s)) return false;
+    const int w = bm.w, h = bm.h;
+    auto tile = [&](int bx, int by) -> u32 { return bm.tile(s, bx, by); };
     const int fw = v.frame_w, fh = v.frame_h;
     const int units = v.pattern_units(0);
-    std::unordered_map<int, int> base_votes;
-    std::map<std::pair<int, u32>, int> bank_votes;  // (tile table value, palette) -> votes
-    struct Sample { u32 t; Vdp2::PatternName pn; };
     std::vector<Sample> samples;
-    for (int by = std::max(0, cam_y / kBlock); by <= std::min(h - 1, (cam_y + fh) / kBlock); by++)
-        for (int bx = std::max(0, cam_x / kBlock); bx <= std::min(w - 1, (cam_x + fw) / kBlock); bx++) {
-            const int x = bx * kBlock + kBlock / 2 - cam_x, y = by * kBlock + kBlock / 2 - cam_y;
-            if (x < 0 || y < 0 || x >= fw || y >= fh) continue;
-            Vdp2::PatternName pn;
-            if (v.pattern_at(0, sx + x, sy + y, pn) != kBlock) return false;
-            const u32 t = tile(bx, by);
-            samples.push_back({t, pn});
-            base_votes[int(pn.charnum) - int(t) * units]++;
-        }
-    if (samples.size() < 20) return false;
-    int base = 0, best = 0;
-    for (const auto& [b, n] : base_votes)
-        if (n > best) { best = n; base = b; }
-    if (best * 10 < int(samples.size()) * 7) return false;
+    int base = kNoBase, view_x = 0, view_y = 0;
+    if (!locate(s, bm, est_x, est_y, range_x, range_y, base, view_x, view_y, &samples)) return false;
+    std::map<std::pair<int, u32>, int> bank_votes;  // (tile table value, palette) -> votes
     for (const Sample& sm : samples)
         if (int(sm.pn.charnum) - int(sm.t) * units == base)
             bank_votes[{s.bus.read8(kTilePalette + sm.t), sm.pn.palette}]++;
@@ -279,7 +364,7 @@ bool Mapper::build_full(Saturn& s) {
                     const u32 p = screen[size_t(y) * fw + x];
                     if (!(p >> 24)) continue;
                     n++;
-                    if (((p ^ at(cam_x + x + dx, cam_y + y + dy)) & 0xFFFFFF) == 0) same++;
+                    if (((p ^ at(view_x + x + dx, view_y + y + dy)) & 0xFFFFFF) == 0) same++;
                 }
             ok = n >= 40 && same * 10 >= n * 8;
         }
@@ -300,6 +385,12 @@ bool Mapper::build_full(Saturn& s) {
     map.x1 = w * kBlock;
     map.y1 = h * kBlock;
     map.version++;
+    base_ = base;
+    cam_dx_ = view_x - s16(s.bus.read16(kXMap));
+    cam_dy_ = view_y - s16(s.bus.read16(kYMap));
+    cam_x = view_x;
+    cam_y = view_y;
+    last_track_ = s.frame_count;
     load_full_list();
     full_maps_[map.id] = {map.x1, map.y1};
     save_full_list();
@@ -354,6 +445,7 @@ void Mapper::set_level(const std::string& id) {
     map.saved_version = map.version;
     had_png_ = false;
     full = false;
+    cam_dx_ = cam_dy_ = 0;
     tries_ = 0;
     next_try_ = 0;
     if (!id.empty()) {
@@ -402,12 +494,29 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
     // Rayman and the camera, from the game's own variables
     ray_x = s16(s.bus.read16(kRayX)) + s.bus.read8(kRayObj + 0x52);
     ray_y = s16(s.bus.read16(kRayY)) + s.bus.read8(kRayObj + 0x53) - kRayHalfHeight;
-    cam_x = s16(s.bus.read16(kXMap));
-    cam_y = s16(s.bus.read16(kYMap));
+    cam_x = s16(s.bus.read16(kXMap)) + cam_dx_;
+    cam_y = s16(s.bus.read16(kYMap)) + cam_dy_;
     cam_valid = true;
 
     // The whole map at once, once the level has finished loading (see level_loaded).
-    if (full) return;
+    if (full) {
+        // Keep the camera on the screen (see locate): the ring can move after a door
+        // or a lost life. Checked a few times a second; fades and loads fail the check
+        // and keep the camera as it was.
+        if (frame_no - last_track_ < kTrackEvery) return;
+        last_track_ = frame_no;
+        BlockMap bm;
+        if (!bm.read(s)) return;
+        int base = base_, vx = 0, vy = 0;
+        if (locate(s, bm, cam_x, cam_y, 0, 0, base, vx, vy, nullptr) ||
+            locate(s, bm, ray_x - s.vdp2.frame_w / 2, ray_y - s.vdp2.frame_h / 2, kNearRayX, kNearRayY, base, vx, vy, nullptr)) {
+            cam_dx_ += vx - cam_x;
+            cam_dy_ += vy - cam_y;
+            cam_x = vx;
+            cam_y = vy;
+        }
+        return;
+    }
     const bool settled = frame_no - last_read_frame_ >= kSettleFrames;
     if (frame_no >= next_try_ && level_loaded(s, frame_no)) {
         next_try_ = frame_no + 20;

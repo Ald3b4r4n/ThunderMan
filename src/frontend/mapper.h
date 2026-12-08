@@ -88,6 +88,7 @@ struct Mapper {
 
 private:
     bool build_full(Saturn& s);
+    bool build_full_near(Saturn& s, int est_x, int est_y, int range_x, int range_y);
     void load_full_list();
     void save_full_list();
     void drop_old_whole_maps(bool marked);
@@ -96,6 +97,9 @@ private:
     u64 stale_sig_ = 0, stale_since_ = 0;
     std::map<std::string, std::pair<int, int>> full_maps_;  // id -> size
     bool full_list_loaded_ = false;
+    int cam_dx_ = 0, cam_dy_ = 0;     // screen minus the game's camera, measured on the screen
+    int base_ = 0;                   // first pattern of the level's tiles (whole maps)
+    u64 last_track_ = 0;
     bool had_png_ = false;           // the map had a PNG when the level started
     u64 next_try_ = 0;
     u64 ui_try_frame_ = ~0ull;

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.4 - 2026-12-08
+
+- Level maps: some maps were never drawn whole and only showed the parts already
+  explored (Moskito's Nest, Betilla's map in Anguish Lagoon, some returns to the
+  Swamps of Forgetfulness). The game's camera variables follow the scroll of the
+  block layer, which is a ring the blocks are written into, and in those maps the
+  screen is somewhere else in the level: 64 pixels to the right in Moskito's Nest,
+  thousands of pixels away after some doors and lost lives. The mapper now finds
+  where the screen really is by matching the blocks on screen against the level's
+  block map, first near the camera and then near Rayman, to the pixel. It keeps
+  checking while the map is shown, so the screen frame on the map page stays on
+  the right spot.
+
 ## 1.5.3 - 2026-12-08
 
 - Level maps: a map entered straight from another one (the Bzzit flight going on
