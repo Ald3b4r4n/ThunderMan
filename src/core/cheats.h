@@ -61,6 +61,12 @@ struct Cheats {
     static constexpr u32 kPowersB = 0x060ACFC5;
     static constexpr u8 kFist = 0x80, kHang = 0x40, kHelicopter = 0x20, kSuperHelicopter = 0x10, kSeed = 0x02, kGrab = 0x01;
     static constexpr u8 kRun = 0x80;
+    // Where the game is: world (1 = the Dream Forest) and map number in it
+    static constexpr u32 kWorld = 0x060A9F40;
+    static constexpr u32 kMap = 0x060AB662;
+    // World map: 24 entries of 20 bytes; byte 8 is the state (0 = still locked)
+    static constexpr u32 kWorldInfo = 0x0608F900;
+    static constexpr u32 kWorldInfoSize = 20, kWorldInfoState = 8;
     // The fist is one of the level's objects (0x70 bytes each): the object table
     // starts at the address in kObjects and kFistIndex holds the fist's number.
     static constexpr u32 kObjects = 0x060A4C20;

@@ -302,7 +302,10 @@ int main(int argc, char** argv) {
             u16 pad = 0;
             for (auto& p : script) if (f >= p.from && f <= p.to) pad |= p.mask;
             sat->smpc.pad[0] = pad;
-            if (const char* pk = std::getenv("TM_POKE")) {  // ADDR=BYTE,... written every frame
+            // TM_POKE: ADDR=BYTE,... written every frame (up to frame TM_POKE_UNTIL, if given)
+            const char* pk = std::getenv("TM_POKE");
+            if (const char* pu = std::getenv("TM_POKE_UNTIL"); pk && pu && f >= std::atoi(pu)) pk = nullptr;
+            if (pk) {
                 std::stringstream ps(pk);
                 std::string item;
                 while (std::getline(ps, item, ',')) {

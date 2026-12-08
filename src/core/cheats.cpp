@@ -41,6 +41,43 @@ u32 fist_field(Bus& bus, u32 field) {
     return (a & 0xFFF00000) == (table & 0xFFF00000) ? a : 0;
 }
 
+// Betilla's maps. When Rayman leaves the map before one of them, the game checks
+// whether he already has the power she gives there and, if he does, sends him
+// back to the world map without it. Only the exit of her map opens the next
+// part of the world map, so a power given early (the All powers cheat, or a save
+// made with it) would lock the game there for good. She also stays away from a
+// Rayman who already has it, and her map's exit is reached with that power.
+// So until her map has opened the way, as in a normal game: the map before hers
+// takes the power away, and on hers only she gives it.
+struct BetillaGate {
+    u16 world, map;  // the map whose exit checks the power; hers is map + 1
+    u32 powers;      // kPowersA or kPowersB
+    u8 bit;
+    int entry;       // world map entry her map opens
+};
+constexpr BetillaGate kBetillaGates[] = {
+    {1, 7, Cheats::kPowersA, Cheats::kHang, 2},         // Anguish Lagoon -> The Swamps of Forgetfulness
+    {2, 10, Cheats::kPowersA, Cheats::kHelicopter, 6},  // Allegro Presto -> Gong Heights
+    {3, 10, Cheats::kPowersB, Cheats::kRun, 11},        // Mr Stone's Peaks -> Eraser Plains
+};
+
+struct BetillaHold {
+    u32 powers = 0;      // byte of the power held back (0: none)
+    u8 bit = 0;
+    bool before = false; // on the map before hers (else on hers)
+};
+
+BetillaHold betilla_hold(Bus& bus) {
+    const u16 world = bus.read16(Cheats::kWorld), map = bus.read16(Cheats::kMap);
+    for (const BetillaGate& g : kBetillaGates) {
+        if (g.world != world || (map != g.map && map != g.map + 1)) continue;
+        const u32 state = Cheats::kWorldInfo + u32(g.entry) * Cheats::kWorldInfoSize + Cheats::kWorldInfoState;
+        if (bus.read8(state) & 0xE0) return {};  // already open: her map is done
+        return {g.powers, g.bit, map == g.map};
+    }
+    return {};
+}
+
 }  // namespace
 
 void Cheats::apply(Bus& bus, u16 pad) {
@@ -103,14 +140,23 @@ void Cheats::apply(Bus& bus, u16 pad) {
     }
     prev_vy_ = vy_now;
 
+    const BetillaHold hold = betilla_hold(bus);
     if (all_powers) {
         // Rayman's power bits (the game's RayEvts). Set them every frame so the
         // game can never take them away. The seed and the super helicopter
         // stay off: the seed replaces the fist, and the super helicopter is a
-        // one-level power that replaces the normal helicopter.
-        bus.write8(kPowersA, u8(bus.read8(kPowersA) | kFist | kHang | kHelicopter | kGrab));
-        bus.write8(kPowersB, u8(bus.read8(kPowersB) | kRun));
+        // one-level power that replaces the normal helicopter. A power Betilla
+        // is about to give is left to her (see BetillaGate).
+        u8 a = kFist | kHang | kHelicopter | kGrab, b = kRun;
+        if (hold.powers == kPowersA) a = u8(a & ~hold.bit);
+        if (hold.powers == kPowersB) b = u8(b & ~hold.bit);
+        bus.write8(kPowersA, u8(bus.read8(kPowersA) | a));
+        bus.write8(kPowersB, u8(bus.read8(kPowersB) | b));
     }
+    // On the map before hers the power goes, with the cheat off too: a save made
+    // with it still has the bit.
+    if (hold.before && (bus.read8(hold.powers) & hold.bit))
+        bus.write8(hold.powers, u8(bus.read8(hold.powers) & ~hold.bit));
 
     if (golden_fist || gold_set_) {
         // The game picks the fist's look and strength from the state each throw

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.2 - 2026-12-07
+
+- All powers no longer blocks the game. At the exit of the map before one of
+  Betilla's maps, Rayman (USA) checks whether he already has the power she gives
+  there and, if so, goes back to the world map without her map; only her map's exit
+  opens the next part of the world map. With the cheat on (or a save made with it),
+  The Swamps of Forgetfulness never opened after the Bzzit ride in Anguish Lagoon,
+  and Gong Heights and Eraser Plains would not open either. Until her map has opened
+  the way, the map before hers now takes that power away and on hers only Betilla
+  gives it, as in a normal game; everywhere else the cheat keeps every power. This
+  also works with the cheat turned off, for saves that already have the powers.
+- `TM_POKE_UNTIL=frame` (research): stop the `TM_POKE` writes at that frame.
+
 ## 1.5.1 - 2026-12-07
 
 - World map: the black frame around it (the binoculars around Rayman, with the

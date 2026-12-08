@@ -1481,7 +1481,8 @@ void page_cheats(App& app) {
                &c.cheat_health);
     cheat_card(app, "powers", "All powers",
                "Betilla's powers from the start, kept for good: telescopic fist, hanging on ledges, "
-               "swinging from rings, helicopter hair, running.", &c.cheat_powers);
+               "swinging from rings, helicopter hair, running. Betilla still gives hers on her maps, "
+               "which open the next part of the world map.", &c.cheat_powers);
     cheat_card(app, "gold", "Golden fist", "Every punch throws the golden fist.", &c.cheat_gold_fist);
     cheat_card(app, "heli", "Infinite helicopter",
                "The helicopter never runs out and holds its height: Up climbs, Down sinks. Started during a jump, "
