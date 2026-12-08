@@ -169,6 +169,8 @@ void App::apply_cheats() {
     s.cheats.infinite_heli = cfg.cheat_heli;
     s.cheats.heli_pct = cfg.heli_pct;
     s.cheats.golden_fist = cfg.cheat_gold_fist;
+    s.cheats.follow_camera = cfg.cheat_follow;
+    s.cheats.safe_spikes = cfg.cheat_spikes;
 }
 
 // ---------------------------------------------------------------- session

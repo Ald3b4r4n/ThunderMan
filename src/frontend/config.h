@@ -104,6 +104,8 @@ struct Config {
     bool cheat_heli = false;    // infinite helicopter
     int heli_pct = 150;         // infinite helicopter flying speed, % (100, 150, 200, 300)
     bool cheat_gold_fist = false;
+    bool cheat_follow = false;  // the screen keeps Rayman in view
+    bool cheat_spikes = false;  // spikes are harmless
 
     // Play
     bool rewind = true;         // keep the last seconds to go back to (hold the rewind key)

@@ -168,6 +168,8 @@ int main(int argc, char** argv) {
             if (cs.find("heli200") != std::string::npos) sat->cheats.heli_pct = 200;
             if (cs.find("heli300") != std::string::npos) sat->cheats.heli_pct = 300;
             sat->cheats.golden_fist = cs.find("gold") != std::string::npos;
+            sat->cheats.follow_camera = cs.find("follow") != std::string::npos;
+            sat->cheats.safe_spikes = cs.find("spikes") != std::string::npos;
         }
         auto t0 = std::chrono::steady_clock::now();
         const auto script = parse_input_script(opt.input_script);

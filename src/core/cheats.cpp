@@ -3,6 +3,7 @@
 #include "core/bus.h"
 #include "core/smpc.h"
 #include <algorithm>
+#include <cstdlib>
 
 namespace thunder {
 
@@ -219,6 +220,79 @@ void Cheats::apply(Bus& bus, u16 pad) {
         if (y + vy < kRayTopY) bus.write16(kRayVy, u16(s16(std::min(0, kRayTopY - y))));
     }
     (void)boosted;
+
+    if (follow_camera) follow(bus);
+    spikes(bus);
+}
+
+// Moves the game's camera so that Rayman stays on screen. Only the danger zones
+// are handled: elsewhere the game's own camera is left alone. Its scroll code
+// keeps the camera inside the level (and inside a locked area) on the next
+// frame, so where it cannot go further, Rayman is held at the edge instead.
+void Cheats::follow(Bus& bus) {
+    const int x = s16(bus.read16(kRayX)), y = s16(bus.read16(kRayY));
+    const int cx = s16(bus.read16(kCamX)), cy = s16(bus.read16(kCamY));
+    // In a level the game draws Rayman at his position minus the camera. On the
+    // world map it adds 52 and 55, and these addresses hold something else:
+    // leave it alone there.
+    const int dx = s16(bus.read16(kRayScreenX)) - (x - cx), dy = s16(bus.read16(kRayScreenY)) - (y - cy);
+    if (std::abs(dx) > 16 || std::abs(dy) > 16) return;
+    const int bx = bus.read8(kRayOffsetBx), by = bus.read8(kRayOffsetBy);
+    const int feet_x = x + bx - cx, feet_y = y + by - cy;  // on screen
+    int ncx = cx, ncy = cy;
+    if (feet_y < kFollowTop) ncy = cy - (kFollowTop - feet_y);
+    else if (feet_y > kFollowBottom) ncy = cy + (feet_y - kFollowBottom);
+    if (feet_x < kFollowSide) ncx = cx - (kFollowSide - feet_x);
+    else if (feet_x > kScreenW - kFollowSide) ncx = cx + (feet_x - (kScreenW - kFollowSide));
+    ncx = std::max(0, ncx);
+    ncy = std::max(0, ncy);
+    if (ncx != cx) bus.write16(kCamX, u16(s16(ncx)));
+    if (ncy != cy) bus.write16(kCamY, u16(s16(ncy)));
+    // The camera may be held back: never let Rayman get near the lines where the
+    // game takes his life (20 px above the top, 10 px from a side), so that one
+    // more frame of movement cannot carry him over them.
+    if (feet_y < 0) bus.write16(kRayY, u16(s16(cy - by)));
+    if (feet_x < kEdgeSide) bus.write16(kRayX, u16(s16(cx - bx + kEdgeSide)));
+    else if (feet_x > kScreenW - kEdgeSide) bus.write16(kRayX, u16(s16(cx - bx + kScreenW - kEdgeSide)));
+}
+
+// Spikes kill Rayman at once, whatever his hit points, and thorn blocks (often
+// the top of a row of spikes) take one away. With safe_spikes spike blocks become
+// pass-through floors (he stands on them, and jumps or flies up through them) and
+// thorn blocks empty space. The block types are put back when the cheat goes off.
+void Cheats::spikes(Bus& bus) {
+    const int w = s16(bus.read16(kMapData)), h = s16(bus.read16(kMapData + 2));
+    const u32 count = bus.read32(kMapData + 4), ptr = bus.read32(kMapData + 8) & 0x07FFFFFF;
+    const bool low = ptr >= 0x00200000 && ptr + count * 4 <= 0x00300000;
+    const bool high = ptr >= 0x06000000 && ptr + count * 4 <= 0x06100000;
+    const bool valid = w > 0 && h > 0 && count == u32(w) * u32(h) && count <= 0x10000 && (low || high);
+    // Which level and map: another level with the same size and place starts afresh.
+    const u32 sig = valid ? (ptr ^ (u32(w) << 20) ^ (u32(h) << 8) ^ (u32(bus.read16(kWorld)) << 28) ^
+                             (u32(bus.read16(kMap)) << 24)) | 1
+                          : 0;
+    if (sig != spike_sig_) {
+        spike_cells_.clear();
+        spike_sig_ = sig;
+        spike_tick_ = 0;
+    }
+    if (!valid) return;
+    if (!safe_spikes) {
+        for (const Changed& c : spike_cells_)
+            if (bus.read8(c.addr) == c.now) bus.write8(c.addr, c.was);
+        spike_cells_.clear();
+        return;
+    }
+    // A level's map is loaded once; look again now and then, for one loaded later.
+    if (spike_tick_++ % 8 != 0) return;
+    for (u32 i = 0; i < count; i++) {
+        const u32 a = ptr + i * 4 + 2;
+        const u8 t = bus.read8(a);
+        const u8 to = t == kBlockSpikes ? kBlockPassThrough : t == kBlockHurt ? kBlockNone : t;
+        if (to != t) {
+            bus.write8(a, to);
+            spike_cells_.push_back({a, t, to});
+        }
+    }
 }
 
 }  // namespace thunder

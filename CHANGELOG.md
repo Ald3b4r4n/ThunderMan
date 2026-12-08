@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.6 - 2026-12-08
+
+- New cheat, Screen follows Rayman: the screen moves with Rayman, so leaving it
+  never costs a life. The game's camera only follows him up while he rises with
+  his own speed, so the infinite helicopter could carry him out of the top of the
+  screen, where the game takes a life. It also holds when the screen scrolls on
+  its own. In normal play it changes nothing: it only steps in near the edges.
+- New cheat, Safe spikes: spikes no longer kill (they become floors Rayman can
+  stand on and jump or fly up through) and thorn blocks no longer hurt (he goes
+  through them). Turned off, the level's blocks are put back.
+
 ## 1.5.5 - 2026-12-08
 
 - Minimap: on a long, low map (the Bzzit flights are 9600 x 256 pixels) it was a

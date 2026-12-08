@@ -57,7 +57,7 @@ Menu pages:
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete; the start of each map, with its picture |
 | Map | The whole map of the level being played (zoom with the wheel, the triggers or the + and - buttons, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians, exit signs, 1-ups, power-ups and golden fists, *Play from the start of this map*, the world map with every map drawn so far and the cages of each level, and a Progress tab (cages, 1-ups, maps finished, best times, deaths, per level and per map) |
-| Cheats | Infinite lives, infinite health, all powers, golden fist, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
+| Cheats | Infinite lives, infinite health, all powers, golden fist, screen follows Rayman, safe spikes, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
 | Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, power saver and half frame rate (Android), CD speed, resume point, start of each map, map markers, arrow to the nearest cage, map timer |

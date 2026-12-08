@@ -182,6 +182,8 @@ void Config::load(const std::string& path) {
     get_b("cheat_heli", cheat_heli);
     get_i("heli_pct", heli_pct, 100, 300);
     get_b("cheat_gold_fist", cheat_gold_fist);
+    get_b("cheat_follow", cheat_follow);
+    get_b("cheat_spikes", cheat_spikes);
     get_i("fsr_sharpness", fsr_sharpness, 0, 100);
     get_i("crt_mask", crt_mask, 0, 100);
     get_i("state_slot", state_slot, 1, kStateSlots);
@@ -238,6 +240,7 @@ void Config::save(const std::string& path) const {
     f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
     f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\nheli_pct=" << heli_pct << "\ncheat_gold_fist=" << cheat_gold_fist
       << "\n";
+    f << "cheat_follow=" << cheat_follow << "\ncheat_spikes=" << cheat_spikes << "\n";
     f << "state_slot=" << state_slot << "\nauto_state=" << auto_state << "\nmap_starts=" << map_starts << "\n";
     f << "last_played=" << last_played << "\nlast_seconds=" << last_seconds << "\n";
     f << "last_frames=" << last_frames << "\nlast_fps=" << last_fps << "\n";

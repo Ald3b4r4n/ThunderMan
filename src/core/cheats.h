@@ -5,6 +5,7 @@
 // on any other disc the cheats stay inactive.
 #pragma once
 #include "core/common.h"
+#include <vector>
 
 namespace thunder {
 
@@ -22,6 +23,8 @@ struct Cheats {
     bool infinite_heli = false;    // the helicopter hovers: no falling, Up climbs
     int heli_pct = 150;            // infinite helicopter: flying speed in % (100, 150, 200, 300)
     bool golden_fist = false;      // every punch throws the golden fist
+    bool follow_camera = false;    // the screen keeps Rayman in view: leaving it never kills him
+    bool safe_spikes = false;      // spikes and thorns are harmless: floors and empty space
 
     bool active = false;           // set by the runtime when the disc is T-17701G
 
@@ -34,6 +37,9 @@ struct Cheats {
         heli_frac_ = heli_xfrac_ = rise_q_ = 0;
         last_pad_ = 0;
         air_jump_used_ = was_in_air_ = gold_set_ = false;
+        spike_cells_.clear();
+        spike_sig_ = 0;
+        spike_tick_ = 0;
     }
 
     // Rayman (USA) work RAM layout (high work RAM, big-endian words)
@@ -56,6 +62,27 @@ struct Cheats {
     static constexpr u32 kRayY = 0x060A6D4E;     // Rayman y position, level pixels
     static constexpr u32 kRayVx = 0x060A6D5C;    // Rayman horizontal speed, px/frame (helicopter: +-2)
     static constexpr u32 kRayVy = 0x060A6D5E;    // Rayman vertical speed, px/frame (negative = up)
+    static constexpr u32 kRayOffsetBx = 0x060A6D82;  // from Rayman's x to the middle of his feet
+    static constexpr u32 kRayOffsetBy = 0x060A6D83;  // from Rayman's y to his feet
+    static constexpr u32 kRayScreenX = 0x060A6D52;   // Rayman's x - camera x (world map: + 52)
+    static constexpr u32 kRayScreenY = 0x060A6D54;
+    // The game's camera (top left of the screen), level pixels. The scroll of the
+    // block layer (0x060A544A, 0x060A5444, used by the map) follows it; written
+    // there, nothing would follow.
+    static constexpr u32 kCamX = 0x060AB014;
+    static constexpr u32 kCamY = 0x060A5110;
+    // The game takes a life when Rayman's feet are 20 pixels above the top of the
+    // screen, or the middle of his feet within 10 pixels of a side (RAY_DEAD), and
+    // when they fall below it. Its camera only follows him up while he moves with
+    // his own upward speed, so the infinite helicopter could carry him out.
+    static constexpr int kScreenW = 320;
+    static constexpr int kFollowTop = 100, kFollowBottom = 216;  // feet kept between these screen lines
+    static constexpr int kFollowSide = 48;                       // and this far from the sides
+    static constexpr int kEdgeSide = 20;                         // where he is held if the camera cannot move
+    // Block map: width, height (s16), count (s32), pointer to 4-byte cells; byte 2
+    // of a cell is its block type
+    static constexpr u32 kMapData = 0x060A89B0;
+    static constexpr u8 kBlockNone = 0, kBlockHurt = 8, kBlockPassThrough = 14, kBlockSpikes = 24;
     // Power bits (RayEvts, most significant bit first)
     static constexpr u32 kPowersA = 0x060ACFC4;
     static constexpr u32 kPowersB = 0x060ACFC5;
@@ -88,6 +115,12 @@ private:
     bool air_jump_used_ = false;     // double jump: already used in this jump
     bool was_in_air_ = false;
     bool gold_set_ = false;          // golden fist: the cheat changed the fist
+    struct Changed { u32 addr; u8 was, now; };
+    std::vector<Changed> spike_cells_;  // safe spikes: block types changed, to put back
+    u32 spike_sig_ = 0;              // ... in this level and block map
+    u32 spike_tick_ = 0;
+    void follow(Bus& bus);
+    void spikes(Bus& bus);
 };
 
 }  // namespace thunder

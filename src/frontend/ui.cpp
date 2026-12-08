@@ -790,7 +790,7 @@ void page_home(App& app) {
 
     // Status chips
     const int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump) + int(c.cheat_powers) + int(c.cheat_double_jump) +
-                       int(c.cheat_heli) + int(c.cheat_gold_fist);
+                       int(c.cheat_heli) + int(c.cheat_gold_fist) + int(c.cheat_follow) + int(c.cheat_spikes);
     const char* pad = app.pad ? SDL_GetGamepadName(app.pad) : nullptr;
     char buf[96];
     chip(app, app.active_renderer.empty() ? "renderer" : app.active_renderer.c_str(), rgba(90, 150, 255));
@@ -1484,6 +1484,13 @@ void page_cheats(App& app) {
                "swinging from rings, helicopter hair, running. Betilla still gives hers on her maps, "
                "which open the next part of the world map.", &c.cheat_powers);
     cheat_card(app, "gold", "Golden fist", "Every punch throws the golden fist.", &c.cheat_gold_fist);
+    cheat_card(app, "follow", "Screen follows Rayman",
+               "The screen moves with Rayman wherever he goes, so leaving it never costs a life: not when a fast "
+               "flight or a super jump outruns the camera, and not when the screen scrolls on its own.",
+               &c.cheat_follow);
+    cheat_card(app, "spikes", "Safe spikes",
+               "Spikes no longer kill and thorns no longer hurt: Rayman walks over spikes, jumps or flies up "
+               "through them, and goes through thorns.", &c.cheat_spikes);
     cheat_card(app, "heli", "Infinite helicopter",
                "The helicopter never runs out and holds its height: Up climbs, Down sinks. Started during a jump, "
                "it keeps the jump's rise. Needs the helicopter power.",
