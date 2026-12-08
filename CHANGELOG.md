@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.3 - 2026-12-08
+
+- Level maps: a map entered straight from another one (the Bzzit flight going on
+  to Betilla, the first Swamps map going on to the second) could be drawn whole
+  from the map before it. The game reads the new map's file a while before it
+  replaces the old map in memory, and the map was drawn in between, so the map page
+  showed the wrong level. Whole maps are now drawn only once the game's block map
+  has changed; the same goes for the state kept at the start of each map. Whole
+  maps saved by older versions are dropped once (any of them could be such a copy)
+  and drawn again on the next visit; explored maps stay.
+- Sound: left and right were swapped. The SCSP pan bit was read the wrong way
+  round, for the CD music and for every sound effect; Rayman sets the CD channels so
+  that only the right way keeps each on its own side.
+- Sound: no more stutters on a PC that is a little slow or busy. The playback rate
+  correction left the sound queue almost empty when the PC drew a little under
+  59.94 frames a second (0.4% was measured), so any late frame ran it dry. The
+  correction now takes up such a steady difference, the queue is filled at once
+  after it runs dry, and it keeps up to 100 ms ahead on a PC that hitches.
+
 ## 1.5.2 - 2026-12-07
 
 - All powers no longer blocks the game. At the exit of the map before one of

@@ -29,6 +29,9 @@ constexpr int kMaxTries = 8;
 constexpr int kPlane = 512;
 // Frames to wait after the last disc file read before copying the layer.
 constexpr u64 kSettleFrames = 120;
+// Second line of saves/maps/full_maps.txt from 1.5.3 on (whole maps drawn only once
+// the level has loaded)
+constexpr const char* kFullListMark = "# drawn after loading";
 
 bool in_work_ram(u32 a, u32 len) {
     a &= 0x07FFFFFF;
@@ -162,12 +165,31 @@ void Mapper::load_full_list() {
     full_list_loaded_ = true;
     std::ifstream in(u8_to_path(dir) / "full_maps.txt");
     std::string line;
+    bool marked = !in;  // no list yet: nothing old to drop
     while (std::getline(in, line)) {
+        if (line.rfind(kFullListMark, 0) == 0) marked = true;
         if (line.size() < 5 || line[0] == '#') continue;
         int w = 0, h = 0;
         std::sscanf(line.c_str() + 5, "%d %d", &w, &h);
         full_maps_[line.substr(0, 5)] = {w, h};
     }
+    in.close();
+    drop_old_whole_maps(marked);
+}
+
+// Up to 1.5.2 a map could be drawn whole while the game was still loading it, from
+// the map before it, still in memory and on screen: the Bzzit flight (JUN07) was
+// saved as Betilla's map (JUN08), the first Swamps map as the second. Any map entered
+// straight from another could be such a copy, and nothing on disk tells which. A list
+// without the current marker comes from those versions: its whole maps go, and each
+// is drawn again from the level data on the next visit. Explored maps stay.
+void Mapper::drop_old_whole_maps(bool marked) {
+    if (marked) return;
+    std::error_code ec;
+    for (const auto& [id, size] : full_maps_) std::filesystem::remove(u8_to_path(png_path(id)), ec);
+    const bool had = !full_maps_.empty();
+    full_maps_.clear();
+    if (had) save_full_list();
 }
 
 void Mapper::save_full_list() {
@@ -175,6 +197,7 @@ void Mapper::save_full_list() {
     std::filesystem::create_directories(u8_to_path(dir), ec);
     std::ofstream out(u8_to_path(dir) / "full_maps.txt");
     out << "# Level maps drawn whole from the level data (the others were explored)\n";
+    out << kFullListMark << "\n";
     for (const auto& [id, size] : full_maps_) out << id << " " << size.first << " " << size.second << "\n";
 }
 
@@ -283,8 +306,33 @@ bool Mapper::build_full(Saturn& s) {
     return true;
 }
 
+// A fingerprint of the game's block map: its header and (most of) its blocks.
+u64 Mapper::block_map_sig(Saturn& s) {
+    u64 h = 1469598103934665603ull;
+    auto mix = [&](u32 v) { h = (h ^ v) * 1099511628211ull; };
+    for (u32 i = 0; i < 12; i += 4) mix(s.bus.read32(kMapData + i));
+    const u32 count = s.bus.read32(kMapData + 4), ptr = s.bus.read32(kMapData + 8) & 0x07FFFFFF;
+    const u32 n = std::min<u32>(count, 16384);
+    if (count && in_work_ram(ptr, n * 4))
+        for (u32 i = 0; i < n; i++) mix(s.bus.read32(ptr + i * 4));
+    return h;
+}
+
+// The whole map is drawn only once the level has finished loading. The game reads
+// the level's .DTA well before it replaces the map before it (125 frames without a
+// disc read for Betilla's map in Anguish Lagoon), and until then its memory and the
+// screen still hold that map: drawn then, it would be saved under the new name. So
+// wait for the block map to change from the one there on entry; a map just like the
+// one before it never changes, so after 10 s it is taken as it is.
+bool Mapper::level_loaded(Saturn& s, u64 frame_no) {
+    if (frame_no - last_read_frame_ < kSettleFrames) return false;
+    if (stale_ && (frame_no - stale_since_ >= 600 || block_map_sig(s) != stale_sig_)) stale_ = false;
+    return !stale_;
+}
+
 void Mapper::try_full(Saturn& s) {
     if (full || !in_level || !cam_valid || s.frame_count == ui_try_frame_) return;
+    if (!level_loaded(s, s.frame_count)) return;
     ui_try_frame_ = s.frame_count;
     if (s.vdp2.display_on() && s.vdp2.layer_on(0) && build_full(s)) full = true;
 }
@@ -293,6 +341,7 @@ void Mapper::reset() {
     flush();
     last_fad_ = 0;
     last_read_frame_ = 0;
+    stale_ = false;
     in_level = false;
     cam_valid = false;
 }
@@ -331,6 +380,9 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
                 entry_direct = in_level && !level.empty();
                 entries++;
                 entry_frame = frame_no;
+                stale_ = true;  // the block map in memory is still the one before
+                stale_sig_ = block_map_sig(s);
+                stale_since_ = frame_no;
             }
             set_level(id);
             in_level = true;
@@ -354,11 +406,10 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
     cam_y = s16(s.bus.read16(kYMap));
     cam_valid = true;
 
-    // The whole map at once. Each try is checked against the screen, so it can start
-    // while the level still loads; only failures after that count.
+    // The whole map at once, once the level has finished loading (see level_loaded).
     if (full) return;
     const bool settled = frame_no - last_read_frame_ >= kSettleFrames;
-    if (frame_no >= next_try_) {
+    if (frame_no >= next_try_ && level_loaded(s, frame_no)) {
         next_try_ = frame_no + 20;
         if (build_full(s)) { full = true; return; }
         if (settled) tries_++;

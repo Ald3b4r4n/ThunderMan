@@ -202,6 +202,7 @@ bool load_state_file(App& app, const std::string& path, const std::string& missi
     app.cage_prev.clear();                    // another moment of play: no "level done" from it
     app.last_hp = app.last_lives = -1;
     if (app.audio) SDL_ClearAudioStream(app.audio);
+    app.audio_fed = false;
     if (app.menu_open) {
         app.menu_open = false;
         if (app.audio) SDL_ResumeAudioStreamDevice(app.audio);

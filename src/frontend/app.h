@@ -42,6 +42,13 @@ struct App {
     std::string gpu_why;                 // why they are unavailable
     bool gpu_warned = false;
     SDL_AudioStream* audio = nullptr;
+    // Sound kept queued ahead of the sound card, in frames of audio. Starts at 4;
+    // each time the queue runs dry (the PC was late with a frame) it grows by one,
+    // up to 6, so a PC that hitches now and then stops stuttering.
+    int audio_target_frames = 4;
+    int audio_underruns = 0;
+    bool audio_fed = false;            // something was queued since the last clear
+    float audio_drift = 0.0f;          // steady playback rate correction (integral part)
     SDL_Gamepad* pad = nullptr;
     std::vector<u32> up_buf, up_buf2;
 

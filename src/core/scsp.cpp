@@ -439,26 +439,30 @@ void Scsp::slot_step(int i, s32& out_l, s32& out_r) {
     const int disdl = (w11 >> 13) & 7;
     if (!disdl) return;
     s32 o = out >> (7 - disdl);
+    // Pan: bits 0-3 attenuate one side by 3 dB a step (15 = off); bit 4 clear
+    // attenuates the left side, set the right. Rayman's CD-DA levels (EXTS0, the
+    // left CD channel, at 0x11; EXTS1 at 0x02) only keep each side on its own
+    // speaker this way round.
     const int dipan = (w11 >> 8) & 0x1F;
     s32 l = o, r = o;
     const int pan_att = dipan & 0xF;
     if (pan_att) {
         const s32 g = pan_att == 0xF ? 0 : T.vol[std::min(2047, pan_att * 32)];  // 3 dB per step
-        if (dipan & 0x10) l = (l * g) >> 12;
-        else r = (r * g) >> 12;
+        if (dipan & 0x10) r = (r * g) >> 12;
+        else l = (l * g) >> 12;
     }
     out_l += l;
     out_r += r;
 }
 
-// Effect send level of `slot` (EFSDL, 7 = 0 dB) with EFPAN, as 1.12 fixed point.
+// Effect send level of `slot` (EFSDL, 7 = 0 dB) with EFPAN (as DIPAN), as 1.12 fixed point.
 s32 Scsp::efsdl_gain(int slot, bool left) const {
     const u16 w11 = sreg(slot, 11);
     const int efsdl = (w11 >> 5) & 7;
     if (!efsdl) return 0;
     s32 g = 4096 >> (7 - efsdl);
     const int efpan = w11 & 0x1F, pa = efpan & 0xF;
-    if (pa && ((efpan & 0x10) ? left : !left)) g = pa == 0xF ? 0 : (g * tables().vol[pa * 32]) >> 12;
+    if (pa && ((efpan & 0x10) ? !left : left)) g = pa == 0xF ? 0 : (g * tables().vol[pa * 32]) >> 12;
     return g;
 }
 

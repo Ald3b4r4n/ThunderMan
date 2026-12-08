@@ -70,8 +70,14 @@ struct Mapper {
     void flush();
     void reset();  // new boot / state load: forget the camera, keep maps on disk
     void set_level(const std::string& id);
+    // Reads the list of whole maps once `dir` is set (and drops whole maps saved by 1.5.2 and older).
+    void open() { load_full_list(); }
+    // The level entered has finished loading: no disc read for two seconds and its
+    // block map in memory is no longer the one of the map before.
+    bool level_loaded(Saturn& s, u64 frame_no);
     // Try to draw the whole map now (the map page calls it when it opens on a level
-    // whose map is not drawn yet). Checked against the screen, so it is safe any time.
+    // whose map is not drawn yet). Waits for the level to finish loading, and is
+    // checked against the screen.
     void try_full(Saturn& s);
     std::string png_path(const std::string& id) const;
 
@@ -84,6 +90,10 @@ private:
     bool build_full(Saturn& s);
     void load_full_list();
     void save_full_list();
+    void drop_old_whole_maps(bool marked);
+    u64 block_map_sig(Saturn& s);
+    bool stale_ = false;             // entered a map whose blocks are not loaded yet
+    u64 stale_sig_ = 0, stale_since_ = 0;
     std::map<std::string, std::pair<int, int>> full_maps_;  // id -> size
     bool full_list_loaded_ = false;
     bool had_png_ = false;           // the map had a PNG when the level started

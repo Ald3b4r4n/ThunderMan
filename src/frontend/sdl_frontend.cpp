@@ -195,6 +195,10 @@ bool App::boot_game() {
         SDL_ClearAudioStream(audio);
         SDL_ResumeAudioStreamDevice(audio);
     }
+    audio_target_frames = 4;
+    audio_underruns = 0;
+    audio_fed = false;
+    audio_drift = 0.0f;
     booted = true;
     menu_open = false;
     rewind.clear();
@@ -682,6 +686,7 @@ int run_sdl(Saturn& s, Options& opt) {
     if (opt.fullscreen) app.cfg.fullscreen = true;
     s.backup_lib.set_path(path_to_u8(u8_to_path(app.saves_dir()) / "backup_internal.tmbk"));
     app.mapper.dir = path_to_u8(u8_to_path(app.saves_dir()) / "maps");
+    app.mapper.open();
 
     const std::string title = std::string("ThunderMan ") + TM_VERSION;
     app.win = SDL_CreateWindow(title.c_str(), 320 * app.cfg.scale, 224 * app.cfg.scale, SDL_WINDOW_RESIZABLE);
@@ -716,6 +721,8 @@ int run_sdl(Saturn& s, Options& opt) {
     app.page = std::clamp(env_int("TM_UI_PAGE", 0), 0, PAGE_COUNT - 1);
     int loop_no = 0;
     const bool perf = std::getenv("TM_UI_PERF") != nullptr;
+    const bool perf_audio = perf || std::getenv("TM_STALL") != nullptr;
+    const int stall_every = env_int("TM_STALL", 0);  // dev: a 70 ms hitch every N frames
     const std::vector<ScriptedFinger> scripted = parse_ui_events(std::getenv("TM_UI_EVENTS"));
     const bool scroll_log = std::getenv("TM_SCROLL_LOG") != nullptr;  // menu scroll position, each loop
     const bool touch_log = std::getenv("TM_TOUCH_LOG") != nullptr;
@@ -966,6 +973,7 @@ int run_sdl(Saturn& s, Options& opt) {
                 app.rewinding = true;
                 app.fast = false;
                 if (app.audio) SDL_ClearAudioStream(app.audio);
+                app.audio_fed = false;
             }
             std::string err;
             if (app.rewind.pop(app.scratch_state)) s.load_state(app.scratch_state, err, false);
@@ -996,13 +1004,14 @@ int run_sdl(Saturn& s, Options& opt) {
             skipped_pic = app.saver_half && (s.frame_count & 1);
             s.vdp2.skip_render = skipped_pic;
             s.run_frame();
+            if (stall_every > 0 && s.frame_count % u64(stall_every) == 0) SDL_Delay(70);
             s.vdp2.skip_render = false;
             app.session_frames++;
             app.mapper.frame(s, s.frame_count);
-            // A map was just entered: once it has finished loading (no disc read for two
-            // seconds) and its picture is up, keep a state of it for "start of this map".
+            // A map was just entered: once it has finished loading (Mapper::level_loaded)
+            // and its picture is up, keep a state of it for "start of this map".
             if (app.mapper.entries != app.map_start_seen && app.mapper.in_level && app.mapper.cam_valid &&
-                s.frame_count >= app.mapper.entry_frame + 90 && s.frame_count >= app.mapper.last_read() + 120 &&
+                s.frame_count >= app.mapper.entry_frame + 90 && app.mapper.level_loaded(s, s.frame_count) &&
                 s.vdp2.display_on() && s.vdp2.layer_on(0) && s.msh2.enabled) {
                 app.map_start_seen = app.mapper.entries;
                 if (app.cfg.map_starts) app.save_map_start();
@@ -1016,18 +1025,54 @@ int run_sdl(Saturn& s, Options& opt) {
                 app.menu_open = true;
             }
             // SCSP output (sound CPU + CD-DA mix). The emulator and the sound card
-            // run on different clocks, so nudge the playback rate (+-0.5%) to keep
-            // about four frames of audio queued: no drops, no underruns.
+            // run on different clocks, and a PC rarely draws exactly 59.94 frames a
+            // second, so the playback rate is nudged (up to +-1%) to keep
+            // app.audio_target_frames of sound queued. The integral part takes up
+            // a steady difference (0.4% was seen with vsync), which the
+            // proportional part alone (+-0.5% up to 1.5.2) left as a queue near
+            // empty: a late frame then ran it dry, a stutter. It only follows
+            // small errors, so a slow stretch (the PC busy) does not wind it up.
             if (app.audio) {
-                constexpr int kTarget = 4 * 736 * 4;  // bytes
+                constexpr int kFrameBytes = 736 * 4;
+                constexpr int kDry = 64;  // SDL keeps a few bytes for its resampler
+                const int q0 = SDL_GetAudioStreamQueued(app.audio);
+                // Ran dry since the last frame: the sound card played silence. Queue
+                // more ahead from now on, up to 6 frames (100 ms).
+                bool fill = !app.audio_fed;  // just started or cleared: fill up at once
+                if (q0 <= kDry && app.audio_fed && !app.fast) {
+                    fill = true;
+                    app.audio_underruns++;
+                    if (app.audio_target_frames < 6) app.audio_target_frames++;
+                }
+                const int target = app.audio_target_frames * kFrameBytes;
                 size_t n;
                 while ((n = s.scsp.pull_audio(abuf, 2048)) != 0) {
-                    if (!app.fast || SDL_GetAudioStreamQueued(app.audio) < kTarget * 2)
+                    if (!app.fast || SDL_GetAudioStreamQueued(app.audio) < target * 2) {
                         SDL_PutAudioStreamData(app.audio, abuf, int(n * 4));
+                        app.audio_fed = true;
+                    }
                 }
-                const int q = SDL_GetAudioStreamQueued(app.audio);
-                const float err = float(q - kTarget) / float(kTarget);
-                SDL_SetAudioStreamFrequencyRatio(app.audio, 1.0f + std::clamp(err, -1.0f, 1.0f) * 0.005f);
+                int q = SDL_GetAudioStreamQueued(app.audio);
+                if (fill && app.audio_fed && !app.fast && q < target) {
+                    // The gap is there anyway: make it one, not a string of them.
+                    static const std::vector<u8> silence(8 * kFrameBytes, 0);
+                    SDL_PutAudioStreamData(app.audio, silence.data(), target - q);
+                    q = SDL_GetAudioStreamQueued(app.audio);
+                }
+                const float err = std::clamp(float(q - target) / float(target), -1.0f, 1.0f);
+                if (!app.fast && std::fabs(err) < 0.6f)
+                    app.audio_drift = std::clamp(app.audio_drift + err * 0.00002f, -0.006f, 0.006f);
+                SDL_SetAudioStreamFrequencyRatio(app.audio, 1.0f + std::clamp(err * 0.01f + app.audio_drift, -0.01f, 0.01f));
+                if (perf_audio) {
+                    static int qmin = 1 << 30, frames = 0;
+                    qmin = std::min(qmin, q0);
+                    if (++frames == 60) {
+                        std::fprintf(stderr, "audio: before-push min %d B  target %d frames  drift %+.3f%%  dry %d\n", qmin,
+                                     app.audio_target_frames, app.audio_drift * 100.0f, app.audio_underruns);
+                        qmin = 1 << 30;
+                        frames = 0;
+                    }
+                }
             } else {
                 while (s.scsp.pull_audio(abuf, 2048)) {}
             }
