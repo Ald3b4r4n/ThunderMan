@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.5 - 2026-12-08
+
+- Minimap: on a long, low map (the Bzzit flights are 9600 x 256 pixels) it was a
+  thin strip about 40 pixels high on a phone, easy to miss. It now takes at least
+  16% of the picture's height and shows fewer screens around Rayman instead.
+- Minimap: a map that cannot be drawn whole now shows its explored map instead of
+  no minimap at all.
+
 ## 1.5.4 - 2026-12-08
 
 - Level maps: some maps were never drawn whole and only showed the parts already

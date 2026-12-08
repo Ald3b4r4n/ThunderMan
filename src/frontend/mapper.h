@@ -56,6 +56,7 @@ struct Mapper {
     bool cam_valid = false;
     int ray_x = 0, ray_y = 0;        // centre of Rayman
     bool full = false;               // the current map was drawn whole from the level data
+    bool exploring = false;          // not drawn whole: drawn from what the player sees
 
     // Electoon cages: positions from the disc, progress from the game
     CageTracker cages;

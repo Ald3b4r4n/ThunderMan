@@ -425,7 +425,10 @@ void Mapper::try_full(Saturn& s) {
     if (full || !in_level || !cam_valid || s.frame_count == ui_try_frame_) return;
     if (!level_loaded(s, s.frame_count)) return;
     ui_try_frame_ = s.frame_count;
-    if (s.vdp2.display_on() && s.vdp2.layer_on(0) && build_full(s)) full = true;
+    if (s.vdp2.display_on() && s.vdp2.layer_on(0) && build_full(s)) {
+        full = true;
+        exploring = false;
+    }
 }
 
 void Mapper::reset() {
@@ -445,6 +448,7 @@ void Mapper::set_level(const std::string& id) {
     map.saved_version = map.version;
     had_png_ = false;
     full = false;
+    exploring = false;
     cam_dx_ = cam_dy_ = 0;
     tries_ = 0;
     next_try_ = 0;
@@ -520,7 +524,7 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
     const bool settled = frame_no - last_read_frame_ >= kSettleFrames;
     if (frame_no >= next_try_ && level_loaded(s, frame_no)) {
         next_try_ = frame_no + 20;
-        if (build_full(s)) { full = true; return; }
+        if (build_full(s)) { full = true; exploring = false; return; }
         if (settled) tries_++;
     }
     // While the game still loads files the layer holds half-written tiles.
@@ -528,6 +532,7 @@ void Mapper::frame(Saturn& s, u64 frame_no) {
     // It did not work: draw what the player sees instead, unless an older explored map
     // is there (it was drawn at a camera estimate and would not line up).
     if (had_png_ && !is_full(map.id)) return;
+    exploring = true;
 
     // The picture on screen was drawn with the scroll of the frame before.
     const int sx = s.vdp2.scroll_x(0), sy = s.vdp2.scroll_y(0);

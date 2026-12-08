@@ -3225,7 +3225,8 @@ void draw_cage_arrow(App& app, ImDrawList* fg, bool hud) {
 void draw_minimap(App& app, ImDrawList* fg, bool hud) {
     Mapper& mp = app.mapper;
     LevelMap& m = mp.map;
-    if (!app.cfg.minimap || !mp.in_level || !mp.cam_valid || !mp.full || m.empty() || m.id != mp.level) return;
+    // The explored map stands in for a map that cannot be drawn whole (a boss arena)
+    if (!app.cfg.minimap || !mp.in_level || !mp.cam_valid || !(mp.full || mp.exploring) || m.empty() || m.id != mp.level) return;
     if (!app.s.vdp2.display_on()) return;  // loading: the picture is blank
     const SDL_FRect pic = app.game_rect;
     if (pic.w < 96 || pic.h < 96) return;
@@ -3262,7 +3263,12 @@ void draw_minimap(App& app, ImDrawList* fg, bool hud) {
         return e ? std::clamp(float(std::atof(e)), 1.0f, 20.0f) : 5.0f;
     }();
     const float zmin = std::min(box_w / (kScreens * sw), box_h / (kScreens * sh));
-    const float z = std::max(std::min(box_w / mw, box_h / mh), zmin);
+    float z = std::max(std::min(box_w / mw, box_h / mh), zmin);
+    // A long, low map (the Bzzit flights are 9600 x 256) would be a thin strip, too
+    // small to read on a phone: at least 16% of the picture's height, showing fewer
+    // screens around Rayman (but at least one).
+    const float min_h = std::min(box_h, pic.h * 0.16f);
+    if (mh * z < min_h) z = std::min(min_h / mh, box_w / sw);
     const float vw = std::min(box_w, mw * z), vh = std::min(box_h, mh * z);
     float vx = float(mp.ray_x) - vw / z * 0.5f, vy = float(mp.ray_y) - vh / z * 0.5f;
     vx = std::clamp(vx, float(m.x0), std::max(float(m.x0), float(m.x1) - vw / z));
