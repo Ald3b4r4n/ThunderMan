@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1 - 2026-12-07
+
+- World map: the black frame around it (the binoculars around Rayman, with the
+  world and level names on black) was see-through, so the map showed around a black
+  box. A sprite dot whose colour bits are 0 is now transparent only when the whole
+  word is 0; with its priority bits set it shows colour 0, as the Saturn does. Only
+  the world map changed among the boot, menus and the first level.
+
 ## 1.5.0 - 2026-12-07
 
 Progress, times, a way back to the start of a map, and an arrow to the next cage.

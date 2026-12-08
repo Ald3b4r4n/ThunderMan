@@ -420,7 +420,10 @@ void Vdp2::draw_sprite(int y, Pixel* out, u8* win, u8* shadow) {
                 if (const u8 sp = prios[pr]) shadow[x] = sp;
                 continue;
             }
-            if (dc == 0) continue;
+            // A dot whose colour bits are 0 is transparent only as a whole 0000 word (and
+            // in the 8-bit frame buffer): with priority or colour calculation bits set it
+            // shows colour 0 of its palette. Rayman draws the frame around the world map so.
+            if (dc == 0 && fb8) continue;
             rgb = cram_color(cram_off + dc);
         }
         const u8 p = prios[pr];
