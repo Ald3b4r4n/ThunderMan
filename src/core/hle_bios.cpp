@@ -19,6 +19,7 @@ constexpr int kBupFunc = 0x0C0;        // 0x0C0..0x0CA
 constexpr int kSlaveIdle = 0x0F0;
 constexpr int kNull = 0x0FE;
 constexpr int kException = 0x100;      // 0x100..0x13F: CPU exception vectors
+constexpr int kCheatRayHit = 0x200;    // god mode, at the start of Rayman's RAY_HIT (see Cheats)
 
 constexpr u32 kSysBase = 0x06000000;
 }  // namespace
@@ -241,6 +242,16 @@ void HleBios::trap(Sh2& cpu, u16 op) {
         cpu.sleeping = true;
         return;
     }
+    case kCheatRayHit:
+        static_assert((Cheats::kRayHitTrap & 0xFFF) == kCheatRayHit);
+        if (s_.cheats.skip_ray_hit(cpu.r[5], cpu.pr)) {
+            ret();
+            return;
+        }
+        // Not this hit: run the instruction the trap replaced, mov.l r8,@-r15
+        cpu.r[15] -= 4;
+        cpu.write32(cpu.r[15], cpu.r[8]);
+        return;
     case kNull:
         std::fprintf(stderr, "[hle] %s jumped to address 0 (PR=%08X)\n", cpu.name, cpu.pr);
         cpu.enabled = false;

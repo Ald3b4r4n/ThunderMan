@@ -162,7 +162,7 @@ void Config::load(const std::string& path) {
     get_i("touch_glow", touch_glow, 0, 100);
     get_i("touch_vpos", touch_vpos, -20, 20);
     get_b("touch_haptics", touch_haptics);
-    get_b("touch_float_dpad", touch_float_dpad);
+    get_b("touch_dpad_float", touch_float_dpad);  // 1.5.7 saved it on as "touch_float_dpad": back to fixed
     get_b("touch_quick_states", touch_quick_states);
     get_i("touch_mode", touch_mode, 0, TOUCH_MODE_COUNT - 1);
     for (int e = 0; e < TE_COUNT; e++) {
@@ -185,6 +185,8 @@ void Config::load(const std::string& path) {
     get_b("cheat_gold_fist", cheat_gold_fist);
     get_b("cheat_follow", cheat_follow);
     get_b("cheat_spikes", cheat_spikes);
+    get_b("cheat_walls", cheat_walls);
+    get_b("cheat_god", cheat_god);
     get_i("fsr_sharpness", fsr_sharpness, 0, 100);
     get_i("crt_mask", crt_mask, 0, 100);
     get_i("state_slot", state_slot, 1, kStateSlots);
@@ -229,7 +231,7 @@ void Config::save(const std::string& path) const {
     f << "stick_as_dpad=" << stick_as_dpad << "\ndeadzone=" << deadzone << "\n";
     f << "touch_controls=" << touch_controls << "\ntouch_autohide=" << touch_autohide << "\ntouch_size=" << touch_size
       << "\ntouch_opacity=" << touch_opacity << "\ntouch_glow=" << touch_glow << "\ntouch_vpos=" << touch_vpos
-      << "\ntouch_haptics=" << touch_haptics << "\ntouch_float_dpad=" << touch_float_dpad << "\ntouch_mode=" << touch_mode
+      << "\ntouch_haptics=" << touch_haptics << "\ntouch_dpad_float=" << touch_float_dpad << "\ntouch_mode=" << touch_mode
       << "\ntouch_quick_states=" << touch_quick_states << "\ntouch_rewind=" << touch_rewind << "\ntouch_map=" << touch_map
       << "\ntouch_size_dpad=" << touch_size_dpad << "\ntouch_size_actions=" << touch_size_actions
       << "\ntouch_size_small=" << touch_size_small << "\n";
@@ -241,7 +243,8 @@ void Config::save(const std::string& path) const {
     f << "cheat_jump=" << cheat_jump << "\njump_pct=" << jump_pct << "\ncheat_powers=" << cheat_powers << "\n";
     f << "cheat_double_jump=" << cheat_double_jump << "\ncheat_heli=" << cheat_heli << "\nheli_pct=" << heli_pct << "\ncheat_gold_fist=" << cheat_gold_fist
       << "\n";
-    f << "cheat_follow=" << cheat_follow << "\ncheat_spikes=" << cheat_spikes << "\n";
+    f << "cheat_follow=" << cheat_follow << "\ncheat_spikes=" << cheat_spikes << "\ncheat_walls=" << cheat_walls
+      << "\ncheat_god=" << cheat_god << "\n";
     f << "state_slot=" << state_slot << "\nauto_state=" << auto_state << "\nmap_starts=" << map_starts << "\n";
     f << "last_played=" << last_played << "\nlast_seconds=" << last_seconds << "\n";
     f << "last_frames=" << last_frames << "\nlast_fps=" << last_fps << "\n";

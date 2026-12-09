@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.8 - 2026-12-09
+
+- Touch controls: the D-pad is fixed again by default (the floating one stays in
+  Settings > Touch controls > Floating D-pad). It reacts sooner: a smaller dead
+  centre, and a thumb up to almost twice its size away from it still steers it.
+  Left and right get wider sectors than the diagonals, so running no longer slips
+  into crouching, and a thumb on the border between two directions keeps the one it
+  had instead of flickering between them.
+- New cheat, God mode: enemies, their shots, thorns and spikes no longer hurt
+  Rayman (no hit point lost, no knock back, no blinking). Falling into a pit or
+  into water, or leaving the screen, still costs a life.
+- New cheat, Walk through walls: the solid blocks just around Rayman, above his
+  feet, open up while he is there and close again behind him. He walks and jumps
+  through walls and ceilings, and floors still hold him.
+
 ## 1.5.7 - 2026-12-08
 
 - Touch controls: the six action buttons are back in two rows, X Y Z over A B C as

@@ -170,6 +170,8 @@ int main(int argc, char** argv) {
             sat->cheats.golden_fist = cs.find("gold") != std::string::npos;
             sat->cheats.follow_camera = cs.find("follow") != std::string::npos;
             sat->cheats.safe_spikes = cs.find("spikes") != std::string::npos;
+            sat->cheats.walk_through = cs.find("walls") != std::string::npos;
+            sat->cheats.god_mode = cs.find("god") != std::string::npos;
         }
         auto t0 = std::chrono::steady_clock::now();
         const auto script = parse_input_script(opt.input_script);

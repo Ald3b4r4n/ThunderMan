@@ -405,7 +405,7 @@ u64 Mapper::block_map_sig(Saturn& s) {
     const u32 count = s.bus.read32(kMapData + 4), ptr = s.bus.read32(kMapData + 8) & 0x07FFFFFF;
     const u32 n = std::min<u32>(count, 16384);
     if (count && in_work_ram(ptr, n * 4))
-        for (u32 i = 0; i < n; i++) mix(s.bus.read32(ptr + i * 4) & 0xFFFF00FF);  // not the block type: the spikes cheat changes it
+        for (u32 i = 0; i < n; i++) mix(s.bus.read32(ptr + i * 4) & 0xFFFF0000);  // not the block type: the cheats change it
     return h;
 }
 

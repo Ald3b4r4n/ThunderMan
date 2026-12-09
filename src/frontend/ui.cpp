@@ -790,7 +790,8 @@ void page_home(App& app) {
 
     // Status chips
     const int cheats = int(c.cheat_lives) + int(c.cheat_health) + int(c.cheat_jump) + int(c.cheat_powers) + int(c.cheat_double_jump) +
-                       int(c.cheat_heli) + int(c.cheat_gold_fist) + int(c.cheat_follow) + int(c.cheat_spikes);
+                       int(c.cheat_heli) + int(c.cheat_gold_fist) + int(c.cheat_follow) + int(c.cheat_spikes) +
+                       int(c.cheat_walls) + int(c.cheat_god);
     const char* pad = app.pad ? SDL_GetGamepadName(app.pad) : nullptr;
     char buf[96];
     chip(app, app.active_renderer.empty() ? "renderer" : app.active_renderer.c_str(), rgba(90, 150, 255));
@@ -952,8 +953,8 @@ void touch_settings(App& app) {
         dirty |= segmented("tmode", kModes, TOUCH_MODE_COUNT, &c.touch_mode);
         row("Size", "Everything at once; the three below fine-tune each group.");
         dirty |= ImGui::SliderInt("##tsize", &c.touch_size, 60, 140, "%d%%");
-        row("Floating D-pad", "The D-pad goes where your thumb lands, anywhere in the left part of the screen, and follows it. "
-            "Off: it stays in its place.");
+        row("Floating D-pad", "On: the D-pad goes where your thumb lands, anywhere in the left part of the screen, and "
+            "follows it. Off: it stays in its place, and a thumb anywhere around it still steers it.");
         dirty |= toggle("##tfloat", &c.touch_float_dpad);
         row("D-pad size");
         dirty |= ImGui::SliderInt("##tsized", &c.touch_size_dpad, 60, 160, "%d%%");
@@ -1480,6 +1481,10 @@ void page_cheats(App& app) {
     }
     ImGui::Dummy(ImVec2(0, 4));
     cheat_card(app, "lives", "Infinite lives", "Losing a life gives it straight back: the counter never goes down.", &c.cheat_lives);
+    cheat_card(app, "god", "God mode",
+               "Nothing hurts Rayman: enemies, their shots, thorns and spikes go through him, with no hit "
+               "point lost and no knock back. Falling into a pit or into water, or leaving the screen, "
+               "still costs a life.", &c.cheat_god);
     cheat_card(app, "health", "Infinite health", "Hits still knock Rayman back, but never take away a hit point.",
                &c.cheat_health);
     cheat_card(app, "powers", "All powers",
@@ -1494,6 +1499,9 @@ void page_cheats(App& app) {
     cheat_card(app, "spikes", "Safe spikes",
                "Spikes no longer kill and thorns no longer hurt: Rayman walks over spikes, jumps or flies up "
                "through them, and goes through thorns.", &c.cheat_spikes);
+    cheat_card(app, "walls", "Walk through walls",
+               "Walls open up in front of Rayman: he walks and jumps through them, and through ceilings. "
+               "Floors still hold him, so he lands on the top of whatever he falls onto.", &c.cheat_walls);
     cheat_card(app, "heli", "Infinite helicopter",
                "The helicopter never runs out and holds its height: Up climbs, Down sinks. Started during a jump, "
                "it keeps the jump's rise. Needs the helicopter power.",

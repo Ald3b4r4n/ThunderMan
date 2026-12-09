@@ -87,7 +87,7 @@ struct Config {
     int touch_glow = 60;        // rim lighting, 0..100 %
     int touch_vpos = 0;         // clusters up (-) or down (+), % of the screen height
     bool touch_haptics = true;  // a short vibration on each press
-    bool touch_float_dpad = true;   // the D-pad goes where the thumb lands (left part of the screen)
+    bool touch_float_dpad = false;  // the D-pad goes where the thumb lands (left part of the screen)
     bool touch_quick_states = true;  // quick save / load buttons next to Menu
     bool touch_rewind = true;        // a rewind button (hold) next to the display button
     bool touch_map = true;           // a button that opens the level map, after quick load
@@ -107,6 +107,8 @@ struct Config {
     bool cheat_gold_fist = false;
     bool cheat_follow = false;  // the screen keeps Rayman in view
     bool cheat_spikes = false;  // spikes are harmless
+    bool cheat_walls = false;   // walk through walls
+    bool cheat_god = false;     // nothing hurts Rayman
 
     // Play
     bool rewind = true;         // keep the last seconds to go back to (hold the rewind key)

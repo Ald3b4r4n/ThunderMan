@@ -235,14 +235,28 @@ bool TouchHud::in_circle(const Circle& c, float x, float y, float grow) const {
     return dx * dx + dy * dy <= r * r;
 }
 
-u16 TouchHud::dpad_bits(float cx, float cy, float x, float y) const {
-    const float dx = x - cx, dy = y - cy;
-    if (dx * dx + dy * dy < dpad_.r * dpad_.r * 0.04f) return 0;  // dead centre
-    // Eight 45-degree sectors, starting at "right" and going clockwise (y points down)
-    const int s = (int(std::lround(std::atan2(dy, dx) / (kPi / 4))) + 8) % 8;
+u16 TouchHud::dpad_bits(float cx, float cy, float x, float y, u16 prev) const {
+    const float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy, r = dpad_.r;
+    // A small dead centre, smaller still once a direction is held
+    const float dead = prev ? 0.07f : 0.11f;
+    if (d2 < r * r * dead * dead) return 0;
+    // Eight sectors, starting at "right" and going clockwise (y points down). The
+    // four straight directions get 56 degrees and the diagonals 34, so that
+    // running left or right does not slip into crouching or looking up.
     static const u16 kDirs[8] = {PAD_RIGHT, PAD_RIGHT | PAD_DOWN, PAD_DOWN, PAD_DOWN | PAD_LEFT,
                                  PAD_LEFT,  PAD_LEFT | PAD_UP,    PAD_UP,   PAD_UP | PAD_RIGHT};
-    return kDirs[s];
+    constexpr float kStraight = 28.0f, kDiagonal = 17.0f, kKeep = 9.0f;  // half widths, degrees
+    float a = std::atan2(dy, dx) * (180.0f / kPi);  // -180..180
+    if (a < 0) a += 360.0f;
+    auto off = [&](int i) {  // degrees from sector i's middle
+        const float o = std::fabs(a - float(i) * 45.0f);
+        return std::min(o, 360.0f - o);
+    };
+    for (int i = 0; i < 8; i++)
+        if (kDirs[i] == prev && off(i) <= (i % 2 ? kDiagonal : kStraight) + kKeep) return prev;
+    for (int i = 0; i < 8; i++)
+        if (off(i) <= (i % 2 ? kDiagonal : kStraight)) return kDirs[i];
+    return kDirs[0];  // not reached: the sectors cover the circle
 }
 
 int TouchHud::action_at(float x, float y) const {
@@ -345,8 +359,8 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
             ox = std::clamp(x, R * 0.8f, std::max(R * 0.8f, ww_ - R * 0.8f));
             oy = std::clamp(y, R * 0.8f, std::max(R * 0.8f, wh_ - R * 0.8f));
         }
-    } else if (in_circle(dpad_, x, y, 1.25f)) {
-        o = kDpad;
+    } else if (!dpad_finger() && in_circle(dpad_, x, y, 1.8f)) {
+        o = kDpad;  // fixed: a thumb anywhere around it steers it, from its centre
     }
     if (o != kNone) fingers_[f.fingerID] = {x, y, o, ox, oy};
 }
@@ -371,9 +385,12 @@ void TouchHud::clear() {
 
 u16 TouchHud::buttons() {
     u16 bits = 0;
-    for (const auto& [id, fg] : fingers_) {
+    for (auto& [id, fg] : fingers_) {
         switch (fg.owner) {
-        case kDpad: bits |= dpad_bits(fg.ox, fg.oy, fg.x, fg.y); break;
+        case kDpad:
+            fg.dir = dpad_bits(fg.ox, fg.oy, fg.x, fg.y, fg.dir);
+            bits |= fg.dir;
+            break;
         case kActions:
             if (const int a = action_at(fg.x, fg.y); a >= 0) bits |= kActionBits[a];
             break;

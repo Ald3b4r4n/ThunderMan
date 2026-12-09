@@ -171,6 +171,8 @@ void App::apply_cheats() {
     s.cheats.golden_fist = cfg.cheat_gold_fist;
     s.cheats.follow_camera = cfg.cheat_follow;
     s.cheats.safe_spikes = cfg.cheat_spikes;
+    s.cheats.walk_through = cfg.cheat_walls;
+    s.cheats.god_mode = cfg.cheat_god;
 }
 
 // ---------------------------------------------------------------- session

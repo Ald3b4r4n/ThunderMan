@@ -32,6 +32,40 @@ void patch_hit_points(Bus& bus, bool on) {
     else if (!on && op == kNop) bus.write16(a, kAdd);
 }
 
+// God mode: an HLE trap in place of RAY_HIT's first instruction (see kRayHit).
+// The words around it are checked, as for the hit point patch.
+void patch_ray_hit(Bus& bus, bool on) {
+    constexpr u32 a = Cheats::kRayHit;
+    if (bus.read16(a + 2) != 0x2F96 || bus.read16(a + 4) != 0x2FA6 || bus.read16(a + 6) != 0x2FB6 ||
+        bus.read16(a + 8) != 0x4F22 || bus.read16(a + 10) != 0x644C)
+        return;
+    const u16 op = bus.read16(a);
+    if (on && op == Cheats::kRayHitOp) bus.write16(a, Cheats::kRayHitTrap);
+    else if (!on && op == Cheats::kRayHitTrap) bus.write16(a, Cheats::kRayHitOp);
+}
+
+// The level's block map, when there is a valid one.
+struct BlockMap {
+    int w = 0, h = 0;
+    u32 count = 0, ptr = 0, sig = 0;  // sig: 0 when there is none
+};
+
+BlockMap block_map(Bus& bus) {
+    BlockMap m;
+    m.w = s16(bus.read16(Cheats::kMapData));
+    m.h = s16(bus.read16(Cheats::kMapData + 2));
+    m.count = bus.read32(Cheats::kMapData + 4);
+    m.ptr = bus.read32(Cheats::kMapData + 8) & 0x07FFFFFF;
+    const bool low = m.ptr >= 0x00200000 && m.ptr + m.count * 4 <= 0x00300000;
+    const bool high = m.ptr >= 0x06000000 && m.ptr + m.count * 4 <= 0x06100000;
+    const bool valid = m.w > 0 && m.h > 0 && m.count == u32(m.w) * u32(m.h) && m.count <= 0x10000 && (low || high);
+    // Which level and map: another level with the same size and place is another map.
+    if (valid)
+        m.sig = (m.ptr ^ (u32(m.w) << 20) ^ (u32(m.h) << 8) ^ (u32(bus.read16(Cheats::kWorld)) << 28) ^
+                 (u32(bus.read16(Cheats::kMap)) << 24)) | 1;
+    return m;
+}
+
 // Address of the fist object's byte `field`, or 0 when the level has none.
 u32 fist_field(Bus& bus, u32 field) {
     const u32 table = bus.read32(Cheats::kObjects);
@@ -87,6 +121,14 @@ void Cheats::apply(Bus& bus, u16 pad) {
     else last_lives_ = -1;
     // Hits still knock Rayman back, but never take a hit point away.
     patch_hit_points(bus, infinite_health);
+    patch_ray_hit(bus, god_mode);
+    if (god_hit_) {
+        // The game makes Rayman blink (and look past further hits) after the hit
+        // it thinks it gave: nothing happened, so no blinking.
+        const s16 t = s16(bus.read16(kRayIframes));
+        if (god_mode && t > 0 && t <= 120) bus.write16(kRayIframes, 0xFFFF);
+        god_hit_ = false;
+    }
 
     const u8 sub = bus.read8(kRaySubState);
     const bool heli = bus.read8(kRayMainState) == 2 && sub >= 3 && sub <= 5;
@@ -223,6 +265,23 @@ void Cheats::apply(Bus& bus, u16 pad) {
 
     if (follow_camera) follow(bus);
     spikes(bus);
+    walls(bus);
+}
+
+bool Cheats::skip_ray_hit(u32 obj, u32 ret) {
+    (void)obj;
+    if (!active || !god_mode || ret == kRayDeadHitRet) return false;
+    god_hit_ = true;
+    return true;
+}
+
+// In a level the game draws Rayman at his position minus the camera. On the world
+// map it adds 52 and 55, and these addresses hold something else.
+bool Cheats::in_level(Bus& bus) const {
+    const int x = s16(bus.read16(kRayX)), y = s16(bus.read16(kRayY));
+    const int cx = s16(bus.read16(kCamX)), cy = s16(bus.read16(kCamY));
+    const int dx = s16(bus.read16(kRayScreenX)) - (x - cx), dy = s16(bus.read16(kRayScreenY)) - (y - cy);
+    return std::abs(dx) <= 16 && std::abs(dy) <= 16;
 }
 
 // Moves the game's camera so that Rayman stays on screen. Only the danger zones
@@ -230,13 +289,9 @@ void Cheats::apply(Bus& bus, u16 pad) {
 // keeps the camera inside the level (and inside a locked area) on the next
 // frame, so where it cannot go further, Rayman is held at the edge instead.
 void Cheats::follow(Bus& bus) {
+    if (!in_level(bus)) return;  // the world map
     const int x = s16(bus.read16(kRayX)), y = s16(bus.read16(kRayY));
     const int cx = s16(bus.read16(kCamX)), cy = s16(bus.read16(kCamY));
-    // In a level the game draws Rayman at his position minus the camera. On the
-    // world map it adds 52 and 55, and these addresses hold something else:
-    // leave it alone there.
-    const int dx = s16(bus.read16(kRayScreenX)) - (x - cx), dy = s16(bus.read16(kRayScreenY)) - (y - cy);
-    if (std::abs(dx) > 16 || std::abs(dy) > 16) return;
     const int bx = bus.read8(kRayOffsetBx), by = bus.read8(kRayOffsetBy);
     const int feet_x = x + bx - cx, feet_y = y + by - cy;  // on screen
     int ncx = cx, ncy = cy;
@@ -261,22 +316,15 @@ void Cheats::follow(Bus& bus) {
 // pass-through floors (he stands on them, and jumps or flies up through them) and
 // thorn blocks empty space. The block types are put back when the cheat goes off.
 void Cheats::spikes(Bus& bus) {
-    const int w = s16(bus.read16(kMapData)), h = s16(bus.read16(kMapData + 2));
-    const u32 count = bus.read32(kMapData + 4), ptr = bus.read32(kMapData + 8) & 0x07FFFFFF;
-    const bool low = ptr >= 0x00200000 && ptr + count * 4 <= 0x00300000;
-    const bool high = ptr >= 0x06000000 && ptr + count * 4 <= 0x06100000;
-    const bool valid = w > 0 && h > 0 && count == u32(w) * u32(h) && count <= 0x10000 && (low || high);
-    // Which level and map: another level with the same size and place starts afresh.
-    const u32 sig = valid ? (ptr ^ (u32(w) << 20) ^ (u32(h) << 8) ^ (u32(bus.read16(kWorld)) << 28) ^
-                             (u32(bus.read16(kMap)) << 24)) | 1
-                          : 0;
-    if (sig != spike_sig_) {
+    const BlockMap m = block_map(bus);
+    const u32 count = m.count, ptr = m.ptr;
+    if (m.sig != spike_sig_) {
         spike_cells_.clear();
-        spike_sig_ = sig;
+        spike_sig_ = m.sig;
         spike_tick_ = 0;
     }
-    if (!valid) return;
-    if (!safe_spikes) {
+    if (!m.sig) return;
+    if (!safe_spikes && !god_mode) {  // god mode needs them too: spikes kill without a hit
         for (const Changed& c : spike_cells_)
             if (bus.read8(c.addr) == c.now) bus.write8(c.addr, c.was);
         spike_cells_.clear();
@@ -291,6 +339,55 @@ void Cheats::spikes(Bus& bus) {
         if (to != t) {
             bus.write8(a, to);
             spike_cells_.push_back({a, t, to});
+        }
+    }
+}
+
+}  // namespace thunder
+
+namespace thunder {
+
+// Walk through walls. Every frame the solid blocks just around Rayman, from the
+// top of the block his feet are in up to above his head, become empty space, and
+// the ones he has left get their own type back. What lies
+// under his feet stays: he walks on the floor through a wall, lands on the top of
+// a block he falls onto, and jumps up through ceilings.
+void Cheats::walls(Bus& bus) {
+    const BlockMap m = block_map(bus);
+    if (!m.sig) return;
+    const bool on = active && walk_through && in_level(bus);
+    int c0 = 1, c1 = 0, r0 = 1, r1 = 0;  // the open window (none)
+    int bc0 = 0, bc1 = m.w - 1, br0 = 0, br1 = m.h - 1;  // the blocks looked at
+    if (on) {
+        const int fx = s16(bus.read16(kRayX)) + bus.read8(kRayOffsetBx);
+        const int fy = s16(bus.read16(kRayY)) + bus.read8(kRayOffsetBy);
+        const int col = fx >> 4;
+        const int row = (fy - 1) >> 4;  // the block his feet are in (standing: the one above the floor)
+        c0 = col - 2; c1 = col + 2;
+        r0 = row - 5; r1 = row;
+        // Around him every frame; the whole map now and then (a savestate or a
+        // rewind can leave open blocks anywhere).
+        if (wall_tick_++ % 32 != 0) {
+            bc0 = std::max(0, c0 - 6); bc1 = std::min(m.w - 1, c1 + 6);
+            br0 = std::max(0, r0 - 6); br1 = std::min(m.h - 1, r1 + 6);
+        }
+    } else if (wall_tick_++ % 32 != 0) {
+        return;  // off: the whole map is looked at now and then, for open blocks left over
+    }
+    for (int r = br0; r <= br1; r++) {
+        for (int c = bc0; c <= bc1; c++) {
+            const u32 a = m.ptr + u32(r * m.w + c) * 4 + 2;  // type; a + 1: the open mark
+            const bool open = r >= r0 && r <= r1 && c >= c0 && c <= c1;
+            if (open) {
+                const u8 t = bus.read8(a);
+                if (t == kBlockSolid || t == kBlockSlippery) {
+                    bus.write8(a + 1, u8(kOpenMark | t));
+                    bus.write8(a, kBlockNone);
+                }
+            } else if (const u8 mark = bus.read8(a + 1); mark & kOpenMark) {
+                if (bus.read8(a) == kBlockNone) bus.write8(a, u8(mark & ~kOpenMark));
+                bus.write8(a + 1, 0);
+            }
         }
     }
 }

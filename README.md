@@ -57,7 +57,7 @@ Menu pages:
 | Home | Disc image, last session, Play / Continue / Resume / Reset / Quit game / Screenshot, quick filter choice |
 | Save states | Resume point and 8 slots with pictures: save, load, delete; the start of each map, with its picture |
 | Map | The whole map of the level being played (zoom with the wheel, the triggers or the + and - buttons, pan, camera and Rayman marker), its Electoon cages (opened or still to find, marked on the map), photographers, magicians, exit signs, 1-ups, power-ups and golden fists, *Play from the start of this map*, the world map with every map drawn so far and the cages of each level, and a Progress tab (cages, 1-ups, maps finished, best times, deaths, per level and per map) |
-| Cheats | Infinite lives, infinite health, all powers, golden fist, screen follows Rayman, safe spikes, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
+| Cheats | God mode, infinite lives, infinite health, all powers, golden fist, screen follows Rayman, safe spikes, walk through walls, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
 | Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, power saver and half frame rate (Android), CD speed, resume point, start of each map, map markers, arrow to the nearest cage, map timer |
@@ -179,8 +179,8 @@ F11 or Alt+Enter toggles fullscreen.
 3. Open ThunderMan, tap *Choose disc...*, allow access to files when asked (Android
    shows its "All files access" screen), then pick the `.cue` file.
 4. Play with the on-screen controls or a Bluetooth/USB controller. The D-pad is on
-   the left and floats: it goes where the thumb lands in the left part of the screen
-   and follows it (Settings > Touch controls > Floating D-pad turns it off). The six
+   the left, in its place; a thumb anywhere around it steers it (Settings > Touch
+   controls > Floating D-pad makes it go where the thumb lands instead). The six
    buttons are in two rows on the right (X Y Z over A B C, as on the Saturn pad), L and R above
    them, START under the picture; Menu, quick save and quick load ("SAVE 1" / "LOAD 1"
    under them name the slot; the button turns green or blue with a tick, and the

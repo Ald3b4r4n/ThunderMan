@@ -66,12 +66,19 @@ private:
     struct Circle { float x, y, r; };
     struct Pill { float x, y, w, h; };
     enum Owner { kNone, kDpad, kActions, kPills, kRewind, kMap, kLoad };
-    struct Finger { float x, y; Owner owner; float ox = 0, oy = 0; };  // ox, oy: D-pad centre under this finger
+    struct Finger {
+        float x, y;
+        Owner owner;
+        float ox = 0, oy = 0;  // D-pad centre under this finger
+        u16 dir = 0;           // D-pad direction it gave last
+    };
 
     static bool take(bool& f) { const bool t = f; f = false; return t; }
     bool in_pill(const Pill& p, float x, float y, float grow) const;
     bool in_circle(const Circle& c, float x, float y, float grow) const;
-    u16 dpad_bits(float cx, float cy, float x, float y) const;  // from the D-pad centre cx, cy
+    // From the D-pad centre cx, cy; prev: the direction given until now (kept
+    // a little past its edges, so that a thumb on a border does not flicker).
+    u16 dpad_bits(float cx, float cy, float x, float y, u16 prev) const;
     int action_at(float x, float y) const;  // 0..5 (X Y Z A B C), -1 for none
     bool in_dpad_zone(float x, float y) const;
     const Finger* dpad_finger() const;

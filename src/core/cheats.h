@@ -25,11 +25,17 @@ struct Cheats {
     bool golden_fist = false;      // every punch throws the golden fist
     bool follow_camera = false;    // the screen keeps Rayman in view: leaving it never kills him
     bool safe_spikes = false;      // spikes and thorns are harmless: floors and empty space
+    bool walk_through = false;     // walls open up in front of Rayman; floors still hold him
+    bool god_mode = false;         // enemies, shots, spikes and thorns never hit Rayman (has safe_spikes)
 
     bool active = false;           // set by the runtime when the disc is T-17701G
 
     void apply(Bus& bus, u16 pad);  // pad: Saturn pad bits held this frame
     void sync_state(StateIO& io);
+    // Called by the HLE trap that god mode puts at the start of RAY_HIT: true
+    // when the hit is to be ignored (the routine then returns at once).
+    // obj: the object that hits him (0 for blocks), ret: where the call returns.
+    bool skip_ray_hit(u32 obj, u32 ret);
     void reset() {
         last_lives_ = last_health_ = -1;
         last_vy_ = prev_vy_ = 0;
@@ -40,6 +46,8 @@ struct Cheats {
         spike_cells_.clear();
         spike_sig_ = 0;
         spike_tick_ = 0;
+        wall_tick_ = 0;
+        god_hit_ = false;
     }
 
     // Rayman (USA) work RAM layout (high work RAM, big-endian words)
@@ -83,6 +91,21 @@ struct Cheats {
     // of a cell is its block type
     static constexpr u32 kMapData = 0x060A89B0;
     static constexpr u8 kBlockNone = 0, kBlockHurt = 8, kBlockPassThrough = 14, kBlockSpikes = 24;
+    // Walk through walls: solid blocks near Rayman, above his feet, become empty
+    // space and get their own type back as soon as he has gone. The type is kept
+    // in byte 3 of the block (unused, always 0) with kOpenMark, so nothing has to
+    // be remembered (savestates, rewind). Types no level uses do not work: the
+    // game still pushes Rayman out of a block of type 16 or 31.
+    static constexpr u8 kBlockSolid = 15, kBlockSlippery = 30;
+    static constexpr u8 kOpenMark = 0x80;
+    // God mode: RAY_HIT, where every hit on Rayman starts (r4: takes a hit point,
+    // r5: the object or 0). Its first instruction, "mov.l r8,@-r15", becomes an
+    // HLE trap. RAY_DEAD also goes through it to end a life when Rayman leaves
+    // the screen; that call (it returns to kRayDeadHitRet) is let through.
+    static constexpr u32 kRayHit = 0x060289C4;
+    static constexpr u16 kRayHitOp = 0x2F86, kRayHitTrap = 0xF200;
+    static constexpr u32 kRayDeadHitRet = 0x06060C34;
+    static constexpr u32 kRayIframes = 0x060A6D72;  // blinking after a hit, frames (-1: none)
     // Power bits (RayEvts, most significant bit first)
     static constexpr u32 kPowersA = 0x060ACFC4;
     static constexpr u32 kPowersB = 0x060ACFC5;
@@ -119,8 +142,12 @@ private:
     std::vector<Changed> spike_cells_;  // safe spikes: block types changed, to put back
     u32 spike_sig_ = 0;              // ... in this level and block map
     u32 spike_tick_ = 0;
+    u32 wall_tick_ = 0;
+    bool god_hit_ = false;           // god mode: a hit was ignored this frame
+    bool in_level(Bus& bus) const;
     void follow(Bus& bus);
     void spikes(Bus& bus);
+    void walls(Bus& bus);
 };
 
 }  // namespace thunder
