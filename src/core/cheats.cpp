@@ -132,17 +132,49 @@ void Cheats::apply(Bus& bus, u16 pad) {
 
     const u8 sub = bus.read8(kRaySubState);
     const bool heli = bus.read8(kRayMainState) == 2 && sub >= 3 && sub <= 5;
+    // The Musician's super helicopter: it lasts the whole level already, and
+    // climbs on its own; only its speed changes.
+    const bool super_heli = bus.read8(kRayMainState) == 2 && (sub == kSuperHeliStart || sub == kSuperHeliFly);
     const s16 vy_now = s16(bus.read16(kRayVy));
+    const int pct = std::clamp(heli_pct, 100, 300);
+    bool flying = false;
     if (infinite_heli) {
-        if (heli) {
+        if (heli || super_heli) {
+            // Faster sideways: the move the game has made since the last frame
+            // (2 px a frame with the helicopter), times heli_pct. Measured rather
+            // than taken from his speed, so a wall that stops him stops this too.
+            flying = true;
+            const s16 x = s16(bus.read16(kRayX));
+            const int dx = fly_x_ == kNoHeli ? 0 : x - fly_x_;
+            if (dx != 0 && std::abs(dx) <= 12 && pct > 100) {
+                heli_xfrac_ += dx * (pct - 100);
+                const int wx = heli_xfrac_ / 100;  // toward zero; the rest waits for the next frame
+                heli_xfrac_ -= wx * 100;
+                if (wx) bus.write16(kRayX, u16(s16(x + wx)));
+            } else {
+                heli_xfrac_ = 0;
+            }
+        }
+        if (super_heli) {
+            // Faster climbs too (its slow sinking stays as it is)
+            const s16 y = s16(bus.read16(kRayY));
+            const int dy = fly_y_ == kNoHeli ? 0 : y - fly_y_;
+            if (dy < 0 && dy >= -12 && pct > 100) {
+                heli_frac_ += dy * (pct - 100);
+                const int wy = heli_frac_ / 100;
+                heli_frac_ -= wy * 100;
+                if (wy) bus.write16(kRayY, u16(s16(std::max(int(kRayTopY), y + wy))));
+            } else {
+                heli_frac_ = 0;
+            }
+            heli_y_ = kNoHeli;
+        } else if (heli) {
             // The helicopter sinks Rayman a pixel a frame on its own. Hold his
             // height instead; Up climbs, Down sinks faster, both at heli_pct.
-            const int pct = std::clamp(heli_pct, 100, 300);
             const s16 y = s16(bus.read16(kRayY));
             if (heli_y_ == kNoHeli) {
                 heli_y_ = y;
                 heli_frac_ = 0;
-                heli_xfrac_ = 0;
                 // Started while still going up: the jump keeps its rise (the game
                 // would stop it dead), slowing down like a jump does.
                 rise_q_ = prev_vy_ < 0 ? prev_vy_ * 4 : 0;
@@ -160,17 +192,6 @@ void Cheats::apply(Bus& bus, u16 pad) {
             heli_y_ = s16(std::max(int(kRayTopY), heli_y_ + whole));
             if (y > heli_y_) bus.write16(kRayY, u16(heli_y_));
             else heli_y_ = y;  // something pushed him up (a ceiling, a bounce): follow
-            // Faster sideways: the game moves him by its speed (2 px a frame);
-            // add the rest of heli_pct on top.
-            const s16 vx = s16(bus.read16(kRayVx));
-            if (vx != 0 && pct > 100) {
-                heli_xfrac_ += vx * (pct - 100);
-                const int wx = heli_xfrac_ / 100;
-                heli_xfrac_ -= wx * 100;
-                if (wx) bus.write16(kRayX, u16(s16(bus.read16(kRayX)) + wx));
-            } else {
-                heli_xfrac_ = 0;
-            }
             // The game gives the helicopter 50 frames (a countdown that it sets to
             // -1 when the time is up). Keep it full.
             const s16 t = s16(bus.read16(kHeliTimer));
@@ -266,6 +287,14 @@ void Cheats::apply(Bus& bus, u16 pad) {
     if (follow_camera) follow(bus);
     spikes(bus);
     walls(bus);
+    // Where this frame leaves him, to measure the game's next move from
+    if (flying) {
+        fly_x_ = s16(bus.read16(kRayX));
+        fly_y_ = s16(bus.read16(kRayY));
+    } else {
+        fly_x_ = fly_y_ = kNoHeli;
+        heli_xfrac_ = 0;
+    }
 }
 
 bool Cheats::skip_ray_hit(u32 obj, u32 ret) {

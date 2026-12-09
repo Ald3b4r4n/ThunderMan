@@ -39,7 +39,7 @@ struct Cheats {
     void reset() {
         last_lives_ = last_health_ = -1;
         last_vy_ = prev_vy_ = 0;
-        heli_y_ = kNoHeli;
+        heli_y_ = fly_x_ = fly_y_ = kNoHeli;
         heli_frac_ = heli_xfrac_ = rise_q_ = 0;
         last_pad_ = 0;
         air_jump_used_ = was_in_air_ = gold_set_ = false;
@@ -56,6 +56,7 @@ struct Cheats {
     static constexpr u32 kRayMainState = 0x060A6D86;  // 2 = in the air
     static constexpr u32 kRaySubState = 0x060A6D88;   // in the air: 3, 4, 5 = helicopter
     static constexpr u32 kHeliTimer = 0x060ACFCC;     // helicopter frames left (-1 = off)
+    static constexpr u8 kSuperHeliStart = 14, kSuperHeliFly = 15;  // in the air: super helicopter
     static constexpr s16 kHeliTime = 50;
     // Top of the level for jumps and flights the cheats make stronger: y 0 is the
     // top of the map, and a little above it (about -36) the game counts Rayman as
@@ -132,6 +133,7 @@ private:
     s16 heli_y_ = kNoHeli;           // infinite helicopter: height being held
     int heli_frac_ = 0;              // ... and its fraction of a pixel, in 1/100
     int heli_xfrac_ = 0;             // horizontal boost fraction, in 1/100 px
+    s16 fly_x_ = kNoHeli, fly_y_ = kNoHeli;  // where the last frame left him, while flying
     int rise_q_ = 0;                 // upward speed still carried from the jump, in 1/4 px/frame
     s16 prev_vy_ = 0;                // vertical speed of the frame before
     u16 last_pad_ = 0;

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.9 - 2026-12-09
+
+- Infinite helicopter: the flying speed (1.5x / 2x / 3x) now also speeds up the
+  Musician's super helicopter, sideways and when climbing. Before, only the normal
+  helicopter flew faster, so in the levels where Rayman has the super helicopter
+  only Up and Down seemed to change. The sideways boost now multiplies the move the
+  game has actually made in the frame, so a wall that stops Rayman stops it too.
+
 ## 1.5.8 - 2026-12-09
 
 - Touch controls: the D-pad is fixed again by default (the floating one stays in

@@ -131,7 +131,7 @@ void HleBios::sync_state(StateIO& io) {
 void Cheats::sync_state(StateIO& io) {
     io.section(fourcc("CHT "));
     io.pod(last_lives_); io.pod(last_health_); io.pod(last_vy_);
-    if (io.loading) { heli_y_ = kNoHeli; last_pad_ = 0; air_jump_used_ = was_in_air_ = false; gold_set_ = golden_fist; }  // not saved (keeps the 0.5 format)
+    if (io.loading) { heli_y_ = fly_x_ = fly_y_ = kNoHeli; last_pad_ = 0; air_jump_used_ = was_in_air_ = false; gold_set_ = golden_fist; }  // not saved (keeps the 0.5 format)
 }
 
 // ---------------------------------------------------------------------------------
