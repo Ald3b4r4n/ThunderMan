@@ -1101,6 +1101,9 @@ int run_sdl(Saturn& s, Options& opt) {
                 if (ahead > 0) {
                     // Run-ahead: show the picture of a frame or two later, made with the
                     // input of now, then go back. The game reacts that much sooner.
+                    // The cheats go back too: a state load forgets how they were
+                    // tracking Rayman (the helicopter speed measures his last move).
+                    const Cheats cheats_now = s.cheats;
                     for (int i = 0; i < ahead; i++) {
                         s.run_frame();
                         while (s.scsp.pull_audio(abuf, 2048)) {}
@@ -1109,6 +1112,7 @@ int run_sdl(Saturn& s, Options& opt) {
                     app.scratch_frame.assign(s.vdp2.frame.begin(), s.vdp2.frame.begin() + size_t(fh) * Vdp2::kMaxW);
                     std::string err;
                     s.load_state(app.scratch_state, err, false);
+                    s.cheats = cheats_now;
                     std::copy(app.scratch_frame.begin(), app.scratch_frame.end(), s.vdp2.frame.begin());
                     s.vdp2.frame_w = fw;
                     s.vdp2.frame_h = fh;

@@ -318,6 +318,14 @@ int main(int argc, char** argv) {
                 }
             }
             sat->run_frame();
+            if (std::getenv("TM_RUN_AHEAD")) {  // the frontend's run-ahead: a frame ahead, then back
+                const std::vector<u8> st = sat->save_state();
+                const Cheats keep = sat->cheats;
+                sat->run_frame();
+                std::string err;
+                sat->load_state(st, err, false);
+                if (!std::getenv("TM_RUN_AHEAD_RESET")) sat->cheats = keep;
+            }
             if (mapper) {
                 const u64 v = mapper->map.version;
                 mapper->frame(*sat, sat->frame_count);

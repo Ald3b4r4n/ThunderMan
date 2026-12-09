@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.10 - 2026-12-09
+
+- Infinite helicopter: the flying speed (1.5x / 2x / 3x) works again with Run-ahead
+  on. Run-ahead goes back a frame every frame, and that made the cheat forget
+  Rayman's last move, so the helicopter flew sideways at the game's speed, the
+  super helicopter got no boost at all and the helicopter no longer held its
+  height. The cheats now go back with the game.
+- Infinite helicopter: the speed applies in every direction. Down now sinks the
+  helicopter faster (3, 6 or 9 px a frame at 1x, 2x, 3x; it was always the
+  game's 1 px), and the super helicopter sinks faster as well as climbing faster.
+
 ## 1.5.9 - 2026-12-09
 
 - Infinite helicopter: the flying speed (1.5x / 2x / 3x) now also speeds up the

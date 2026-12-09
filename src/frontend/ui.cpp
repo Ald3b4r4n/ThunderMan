@@ -1514,8 +1514,8 @@ void page_cheats(App& app) {
         int b = c.heli_pct >= 300 ? 3 : c.heli_pct >= 200 ? 2 : c.heli_pct >= 150 ? 1 : 0;
         const float w = std::min(560 * app.ui_scale, ImGui::GetContentRegionAvail().x);
         if (segmented("helispeed", kSpeed, 4, &b, w)) { c.heli_pct = kHeliPct[b]; c.save(app.cfg_path); }
-        muted("Flying speed, sideways and up and down, with the helicopter and the super helicopter. "
-              "1x is the game's own speed.");
+        muted("Flying speed in every direction (sideways, climbing and sinking), with the helicopter and the "
+              "super helicopter. 1x is the game's own speed.");
         ImGui::Unindent(16 * app.ui_scale);
     }
     cheat_card(app, "double", "Double jump",

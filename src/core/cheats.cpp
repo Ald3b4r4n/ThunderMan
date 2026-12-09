@@ -156,10 +156,10 @@ void Cheats::apply(Bus& bus, u16 pad) {
             }
         }
         if (super_heli) {
-            // Faster climbs too (its slow sinking stays as it is)
+            // Faster up and down too: its climbs and its sinking
             const s16 y = s16(bus.read16(kRayY));
             const int dy = fly_y_ == kNoHeli ? 0 : y - fly_y_;
-            if (dy < 0 && dy >= -12 && pct > 100) {
+            if (dy != 0 && std::abs(dy) <= 12 && pct > 100) {
                 heli_frac_ += dy * (pct - 100);
                 const int wy = heli_frac_ / 100;
                 heli_frac_ -= wy * 100;
@@ -189,9 +189,14 @@ void Cheats::apply(Bus& bus, u16 pad) {
             heli_frac_ += dy100;
             const int whole = heli_frac_ / 100;  // toward zero; the rest waits for the next frame
             heli_frac_ -= whole * 100;
-            heli_y_ = s16(std::max(int(kRayTopY), heli_y_ + whole));
-            if (y > heli_y_) bus.write16(kRayY, u16(heli_y_));
-            else heli_y_ = y;  // something pushed him up (a ceiling, a bounce): follow
+            if (y < heli_y_) {
+                heli_y_ = y;  // something pushed him up (a ceiling, a bounce): follow
+            } else {
+                // Held, raised or lowered to where the cheat wants him: Down sinks
+                // him faster than the game's own pixel a frame.
+                heli_y_ = s16(std::max(int(kRayTopY), heli_y_ + whole));
+                if (y != heli_y_) bus.write16(kRayY, u16(heli_y_));
+            }
             // The game gives the helicopter 50 frames (a countdown that it sets to
             // -1 when the time is up). Keep it full.
             const s16 t = s16(bus.read16(kHeliTimer));
