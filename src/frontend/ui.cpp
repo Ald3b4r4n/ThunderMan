@@ -941,7 +941,7 @@ void touch_settings(App& app) {
     const float s = app.ui_scale;
     bool dirty = false;
     section_title(app, "TOUCH CONTROLS",
-                  "D-pad on the left, the six buttons on the right, the picture in between. Saved for the next session.");
+                  "D-pad on the left, the six buttons in two rows on the right, the picture in between. Saved for the next session.");
     if (begin_rows("touch")) {
         row("Show touch controls", "Off hides them for good, for a controller.");
         dirty |= toggle("##touch", &c.touch_controls);
@@ -952,6 +952,9 @@ void touch_settings(App& app) {
         dirty |= segmented("tmode", kModes, TOUCH_MODE_COUNT, &c.touch_mode);
         row("Size", "Everything at once; the three below fine-tune each group.");
         dirty |= ImGui::SliderInt("##tsize", &c.touch_size, 60, 140, "%d%%");
+        row("Floating D-pad", "The D-pad goes where your thumb lands, anywhere in the left part of the screen, and follows it. "
+            "Off: it stays in its place.");
+        dirty |= toggle("##tfloat", &c.touch_float_dpad);
         row("D-pad size");
         dirty |= ImGui::SliderInt("##tsized", &c.touch_size_dpad, 60, 160, "%d%%");
         row("Buttons size", "The six action buttons.");

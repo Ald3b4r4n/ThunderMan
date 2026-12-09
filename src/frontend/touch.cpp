@@ -1,10 +1,15 @@
 // ThunderMan - on-screen touch controls (Android)
 //
 // Input: every finger belongs to the control it first touched (the D-pad, the
-// action ring or one of the L / R / START pills) until it is lifted, and its
+// action buttons or one of the L / R / START pills) until it is lifted, and its
 // position is tested again each frame. So a thumb rolls around the D-pad through
-// all eight directions, or around the ring from one action button to the next,
-// without leaving the screen; any number of fingers count at once.
+// all eight directions, or slides from one action button to the next, without
+// leaving the screen; any number of fingers count at once.
+//
+// Floating D-pad (the default): a thumb put down anywhere in the left part of the
+// screen becomes the D-pad's centre, the way phone games do it, and a thumb that
+// slides further than the pad's edge drags the pad along. Lifted, the pad goes
+// back to its place (dimmed), which shows where it is.
 //
 // Look: dark glass bases with a violet-to-blue lit rim, a bevelled cross, and
 // round, individually coloured action buttons with a glossy top. Everything is
@@ -23,16 +28,16 @@ namespace {
 
 constexpr float kPi = 3.14159265358979f;
 
-// Action ring order: clockwise from 12 o'clock.
-const u16 kActionBits[6] = {PAD_Y, PAD_Z, PAD_C, PAD_B, PAD_A, PAD_X};
-const char* const kActionLabels[6] = {"Y", "Z", "C", "B", "A", "X"};
+// Action buttons: two rows like the Saturn pad, X Y Z on top and A B C below.
+const u16 kActionBits[6] = {PAD_X, PAD_Y, PAD_Z, PAD_A, PAD_B, PAD_C};
+const char* const kActionLabels[6] = {"X", "Y", "Z", "A", "B", "C"};
 const int kActionColors[6][3] = {
+    {44, 116, 236},  // X blue
     {104, 72, 236},  // Y purple
     {156, 74, 222},  // Z violet
-    {226, 46, 64},   // C red
-    {244, 186, 34},  // B yellow
     {44, 176, 84},   // A green
-    {44, 116, 236},  // X blue
+    {244, 186, 34},  // B yellow
+    {226, 46, 64},   // C red
 };
 
 int bit_index(u16 bit) {
@@ -154,16 +159,23 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
     x = rx; y = cy;
     anchor(TE_ACTIONS, x, y);
     ring_ = {x, y, Ra};
-    for (int i = 0; i < 6; i++) {
-        const float a = (-90.0f + 60.0f * i) * kPi / 180.0f;
-        act_[i] = {ring_.x + std::cos(a) * Ra * 0.66f, ring_.y + std::sin(a) * Ra * 0.66f, Ra * 0.25f};
+    // Two rows on a glass base as wide as the D-pad; the bottom row (A B C, jump
+    // and punch) a little bigger and set off to the right, as on the Saturn pad.
+    {
+        const float br = Ra * 0.29f, gap = Ra * 0.62f, row = Ra * 0.34f, skew = Ra * 0.05f;
+        for (int i = 0; i < 3; i++) {
+            act_[i] = {ring_.x + (i - 1) * gap - skew, ring_.y - row, br * 0.92f};
+            act_[i + 3] = {ring_.x + (i - 1) * gap + skew, ring_.y + row, br};
+        }
+        act_w_ = 2 * gap + 2 * br + 2 * skew + Ra * 0.2f;
+        act_h_ = 2 * row + 2 * br + Ra * 0.2f;
     }
 
     // Shoulders above the clusters, START under the picture
     x = dx; y = cy - (Rd + H * 0.07f + ph * 0.5f);
     anchor(TE_L, x, y);
     l_ = {x, y, pw, ph};
-    x = rx; y = cy - (Ra + H * 0.07f + ph * 0.5f);
+    x = rx; y = cy - (act_h_ * 0.5f + H * 0.07f + ph * 0.5f);
     anchor(TE_R, x, y);
     r_ = {x, y, pw, ph};
     x = split_ ? picture_.x + picture_.w * 0.5f : W * 0.5f;
@@ -203,6 +215,12 @@ void TouchHud::layout(const SDL_FRect& win, const SDL_FRect& safe, float aspect,
     x = fx - ru * 5.4f; y = top;
     anchor(TE_REWIND, x, y);
     rewind_ = {x, y, ru};
+
+    // Where a thumb brings the floating D-pad: the left part of the screen, under
+    // the row of small buttons (those, L and START are tested first).
+    float_dpad_ = c.touch_float_dpad;
+    const float zy = std::min(top_row_bottom_, H * 0.3f);
+    dpad_zone_ = {0, zy, std::max(W * 0.45f, dpad_.x + Rd * 1.2f), H - zy};
 }
 
 // ---------------------------------------------------------------- input
@@ -217,8 +235,8 @@ bool TouchHud::in_circle(const Circle& c, float x, float y, float grow) const {
     return dx * dx + dy * dy <= r * r;
 }
 
-u16 TouchHud::dpad_bits(float x, float y) const {
-    const float dx = x - dpad_.x, dy = y - dpad_.y;
+u16 TouchHud::dpad_bits(float cx, float cy, float x, float y) const {
+    const float dx = x - cx, dy = y - cy;
     if (dx * dx + dy * dy < dpad_.r * dpad_.r * 0.04f) return 0;  // dead centre
     // Eight 45-degree sectors, starting at "right" and going clockwise (y points down)
     const int s = (int(std::lround(std::atan2(dy, dx) / (kPi / 4))) + 8) % 8;
@@ -228,12 +246,26 @@ u16 TouchHud::dpad_bits(float x, float y) const {
 }
 
 int TouchHud::action_at(float x, float y) const {
-    const float dx = x - ring_.x, dy = y - ring_.y;
-    const float d2 = dx * dx + dy * dy, R = ring_.r;
-    if (d2 < R * R * 0.06f || d2 > R * R * 2.4f) return -1;  // the centre is decoration only
-    // Six 60-degree sectors centred on the buttons, Y at 12 o'clock
-    const float deg = std::atan2(dy, dx) * 180.0f / kPi;
-    return (int(std::lround((deg + 90.0f) / 60.0f)) % 6 + 6) % 6;
+    // The nearest button, so that a thumb between two of them still presses one
+    // and slides from one to the next; nothing once it has left the group.
+    int best = -1;
+    float best_d2 = 0;
+    for (int i = 0; i < 6; i++) {
+        const float dx = x - act_[i].x, dy = y - act_[i].y, d2 = dx * dx + dy * dy;
+        if (best < 0 || d2 < best_d2) { best = i; best_d2 = d2; }
+    }
+    const float reach = act_[3].r * 2.2f;
+    return best_d2 <= reach * reach ? best : -1;
+}
+
+bool TouchHud::in_dpad_zone(float x, float y) const {
+    return x >= dpad_zone_.x && x < dpad_zone_.x + dpad_zone_.w && y >= dpad_zone_.y && y < dpad_zone_.y + dpad_zone_.h;
+}
+
+const TouchHud::Finger* TouchHud::dpad_finger() const {
+    for (const auto& [id, fg] : fingers_)
+        if (fg.owner == kDpad) return &fg;
+    return nullptr;
 }
 
 void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
@@ -249,7 +281,19 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
     }
     if (type == SDL_EVENT_FINGER_MOTION) {
         auto it = fingers_.find(f.fingerID);
-        if (it != fingers_.end()) { it->second.x = x; it->second.y = y; }
+        if (it != fingers_.end()) {
+            Finger& fg = it->second;
+            fg.x = x;
+            fg.y = y;
+            if (fg.owner == kDpad && float_dpad_) {
+                // Past the pad's edge the pad follows the thumb
+                const float dx = x - fg.ox, dy = y - fg.oy, d = std::sqrt(dx * dx + dy * dy), R = dpad_.r;
+                if (d > R) {
+                    fg.ox = x - dx / d * R;
+                    fg.oy = y - dy / d * R;
+                }
+            }
+        }
         return;
     }
     if (!active) return;  // a new touch while the controls are not on screen
@@ -287,10 +331,24 @@ void TouchHud::finger(const SDL_TouchFingerEvent& f, Uint32 type, bool active) {
             return;
         }
     Owner o = kNone;
-    if (in_circle(dpad_, x, y, 1.25f)) o = kDpad;
-    else if (in_circle(ring_, x, y, 1.25f)) o = kActions;
-    else if (in_pill(l_, x, y, 1.3f) || in_pill(r_, x, y, 1.3f) || in_pill(start_, x, y, 1.3f)) o = kPills;
-    if (o != kNone) fingers_[f.fingerID] = {x, y, o};
+    float ox = dpad_.x, oy = dpad_.y;
+    if (in_pill(l_, x, y, 1.3f) || in_pill(r_, x, y, 1.3f) || in_pill(start_, x, y, 1.3f)) {
+        o = kPills;
+    } else if (action_at(x, y) >= 0 ||
+               (std::fabs(x - ring_.x) <= act_w_ * 0.6f && std::fabs(y - ring_.y) <= act_h_ * 0.6f)) {
+        o = kActions;
+    } else if (float_dpad_) {
+        if (!dpad_finger() && (in_dpad_zone(x, y) || in_circle(dpad_, x, y, 1.25f))) {
+            o = kDpad;
+            // The pad is centred under the thumb, kept whole on the screen
+            const float R = dpad_.r;
+            ox = std::clamp(x, R * 0.8f, std::max(R * 0.8f, ww_ - R * 0.8f));
+            oy = std::clamp(y, R * 0.8f, std::max(R * 0.8f, wh_ - R * 0.8f));
+        }
+    } else if (in_circle(dpad_, x, y, 1.25f)) {
+        o = kDpad;
+    }
+    if (o != kNone) fingers_[f.fingerID] = {x, y, o, ox, oy};
 }
 
 constexpr float kConfirmTime = 1.1f;
@@ -315,7 +373,7 @@ u16 TouchHud::buttons() {
     u16 bits = 0;
     for (const auto& [id, fg] : fingers_) {
         switch (fg.owner) {
-        case kDpad: bits |= dpad_bits(fg.x, fg.y); break;
+        case kDpad: bits |= dpad_bits(fg.ox, fg.oy, fg.x, fg.y); break;
         case kActions:
             if (const int a = action_at(fg.x, fg.y); a >= 0) bits |= kActionBits[a];
             break;
@@ -347,7 +405,7 @@ int TouchHud::element_at(float x, float y) const {
     if (in_pill(r_, x, y, 1.3f)) return TE_R;
     if (in_pill(start_, x, y, 1.3f)) return TE_START;
     if (in_circle(dpad_, x, y, 1.1f)) return TE_DPAD;
-    if (in_circle(ring_, x, y, 1.1f)) return TE_ACTIONS;
+    if (std::fabs(x - ring_.x) <= act_w_ * 0.55f && std::fabs(y - ring_.y) <= act_h_ * 0.55f) return TE_ACTIONS;
     return -1;
 }
 
@@ -440,9 +498,13 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         dl->AddText(font, size, ImVec2(x - ts.x * 0.5f, y - ts.y * 0.5f), col, s);
     };
 
-    // ---- D-pad: glass base, bevelled cross with rounded ends, arrows
+    // ---- D-pad: glass base, bevelled cross with rounded ends, arrows. A floating
+    // pad is drawn under the thumb, or dimmed in its place while not touched.
     {
-        const float x = dpad_.x, y = dpad_.y, R = dpad_.r;
+        const Finger* df = dpad_finger();
+        const float x = df ? df->ox : dpad_.x, y = df ? df->oy : dpad_.y, R = dpad_.r;
+        const Paint p{dl, (float_dpad_ && !df && !editing_ ? 0.55f : 1.0f) * std::clamp(c.touch_opacity, 20, 100) / 100.0f,
+                      std::clamp(c.touch_glow, 0, 100) / 100.0f * 1.6f};
         p.glass_circle(x, y, R);
         p.rim_circle(x, y, R);
         const float aw = R * 0.58f, al = R * 1.66f, round = aw * 0.32f, e = R * 0.03f;
@@ -482,13 +544,18 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
         }
     }
 
-    // ---- Action ring: glass base, decorative centre, six coloured buttons
+    // ---- Action buttons: a glass base with two rows of six coloured buttons
     {
-        p.glass_circle(ring_.x, ring_.y, ring_.r);
-        p.rim_circle(ring_.x, ring_.y, ring_.r);
-        const float cr = ring_.r * 0.3f;
-        dl->AddCircleFilled(ImVec2(ring_.x, ring_.y), cr, p.c(10, 10, 22, 0.85f), 48);
-        dl->AddCircle(ImVec2(ring_.x, ring_.y), cr, p.c(80, 76, 140, 0.5f), 48, std::max(1.0f, cr * 0.05f));
+        const ImVec2 a(ring_.x - act_w_ * 0.5f, ring_.y - act_h_ * 0.5f), b(ring_.x + act_w_ * 0.5f, ring_.y + act_h_ * 0.5f);
+        const float round = act_h_ * 0.32f, t = std::max(1.0f, ring_.r * 0.028f);
+        dl->AddRectFilled(ImVec2(a.x, a.y + act_h_ * 0.03f), ImVec2(b.x, b.y + act_h_ * 0.03f), p.c(0, 0, 0, 0.35f), round);
+        dl->AddRectFilled(a, b, p.c(16, 15, 34, 0.80f), round);
+        dl->AddRectFilled(ImVec2(a.x + t * 3, a.y + t * 3), ImVec2(b.x - t * 3, ring_.y), p.c(255, 255, 255, 0.04f), round * 0.8f,
+                          ImDrawFlags_RoundCornersTop);
+        for (int i = 1; i <= 4; i++)
+            dl->AddRect(ImVec2(a.x - t * 1.1f * i, a.y - t * 1.1f * i), ImVec2(b.x + t * 1.1f * i, b.y + t * 1.1f * i),
+                        p.c(140, 96, 255, 0.16f * p.glow / i), round + t * 1.1f * i, t * 1.4f);
+        dl->AddRect(a, b, p.c(130, 128, 255, 0.85f), round, t);
         for (int i = 0; i < 6; i++) {
             const Circle& b = act_[i];
             const float a = anim(kActionBits[i]);
@@ -660,7 +727,9 @@ void TouchHud::draw(ImDrawList* dl, ImFont* font, const Config& c, bool fast, fl
                         IM_COL32(255, 255, 255, e == drag_ ? 230 : 90), q.h * 0.5f + 6, 2.0f);
         };
         mark_c(dpad_, TE_DPAD);
-        mark_c(ring_, TE_ACTIONS);
+        dl->AddRect(ImVec2(ring_.x - act_w_ * 0.5f - 6, ring_.y - act_h_ * 0.5f - 6),
+                    ImVec2(ring_.x + act_w_ * 0.5f + 6, ring_.y + act_h_ * 0.5f + 6),
+                    IM_COL32(255, 255, 255, TE_ACTIONS == drag_ ? 230 : 90), act_h_ * 0.32f + 6, 2.0f);
         mark_c(menu_, TE_MENU);
         mark_c(display_, TE_DISPLAY);
         mark_c(fast_, TE_FAST);

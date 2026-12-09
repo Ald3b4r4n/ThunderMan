@@ -179,7 +179,9 @@ F11 or Alt+Enter toggles fullscreen.
 3. Open ThunderMan, tap *Choose disc...*, allow access to files when asked (Android
    shows its "All files access" screen), then pick the `.cue` file.
 4. Play with the on-screen controls or a Bluetooth/USB controller. The D-pad is on
-   the left, the six buttons (a ring: Y, Z, C, B, A, X) on the right, L and R above
+   the left and floats: it goes where the thumb lands in the left part of the screen
+   and follows it (Settings > Touch controls > Floating D-pad turns it off). The six
+   buttons are in two rows on the right (X Y Z over A B C, as on the Saturn pad), L and R above
    them, START under the picture; Menu, quick save and quick load ("SAVE 1" / "LOAD 1"
    under them name the slot; the button turns green or blue with a tick, and the
    phone buzzes, when it worked; holding LOAD for 0.6 s restarts the map) are in the top-left corner, rewind (hold it), picture mode and fast

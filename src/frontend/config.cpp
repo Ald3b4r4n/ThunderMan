@@ -162,6 +162,7 @@ void Config::load(const std::string& path) {
     get_i("touch_glow", touch_glow, 0, 100);
     get_i("touch_vpos", touch_vpos, -20, 20);
     get_b("touch_haptics", touch_haptics);
+    get_b("touch_float_dpad", touch_float_dpad);
     get_b("touch_quick_states", touch_quick_states);
     get_i("touch_mode", touch_mode, 0, TOUCH_MODE_COUNT - 1);
     for (int e = 0; e < TE_COUNT; e++) {
@@ -228,7 +229,7 @@ void Config::save(const std::string& path) const {
     f << "stick_as_dpad=" << stick_as_dpad << "\ndeadzone=" << deadzone << "\n";
     f << "touch_controls=" << touch_controls << "\ntouch_autohide=" << touch_autohide << "\ntouch_size=" << touch_size
       << "\ntouch_opacity=" << touch_opacity << "\ntouch_glow=" << touch_glow << "\ntouch_vpos=" << touch_vpos
-      << "\ntouch_haptics=" << touch_haptics << "\ntouch_mode=" << touch_mode
+      << "\ntouch_haptics=" << touch_haptics << "\ntouch_float_dpad=" << touch_float_dpad << "\ntouch_mode=" << touch_mode
       << "\ntouch_quick_states=" << touch_quick_states << "\ntouch_rewind=" << touch_rewind << "\ntouch_map=" << touch_map
       << "\ntouch_size_dpad=" << touch_size_dpad << "\ntouch_size_actions=" << touch_size_actions
       << "\ntouch_size_small=" << touch_size_small << "\n";

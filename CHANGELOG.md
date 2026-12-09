@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.7 - 2026-12-08
+
+- Touch controls: the six action buttons are back in two rows, X Y Z over A B C as
+  on the Saturn pad, instead of a ring. A thumb between two buttons presses the
+  nearest one and slides from one to the next.
+- Touch controls: floating D-pad. A thumb put down anywhere in the left part of the
+  screen becomes the D-pad's centre, and a thumb that slides past the pad's edge
+  drags it along, as in phone games. Lifted, the pad goes back to its place,
+  dimmed. Settings > Touch controls > Floating D-pad switches it off.
+
 ## 1.5.6 - 2026-12-08
 
 - New cheat, Screen follows Rayman: the screen moves with Rayman, so leaving it

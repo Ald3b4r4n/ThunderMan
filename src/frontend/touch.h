@@ -1,8 +1,9 @@
 // ThunderMan - on-screen touch controls (Android)
 //
 // Three regions in landscape: the D-pad on the left, the picture in the middle
-// and the six action buttons (a ring: Y at 12 o'clock, then Z, C, B, A, X
-// clockwise) on the right. L and R sit above the two clusters, START in a strip
+// and the six action buttons (two rows like the Saturn pad: X Y Z over A B C) on
+// the right. The D-pad can float: a thumb put down anywhere in the left part of
+// the screen brings it under the thumb, and it follows a thumb that slides away. L and R sit above the two clusters, START in a strip
 // under the picture, Menu with quick save and quick load in the top-left corner,
 // rewind (hold), display mode and fast forward in the top-right corner. Everything is sized from the screen height, so the
 // layout follows any resolution, aspect ratio or display cutout.
@@ -65,13 +66,15 @@ private:
     struct Circle { float x, y, r; };
     struct Pill { float x, y, w, h; };
     enum Owner { kNone, kDpad, kActions, kPills, kRewind, kMap, kLoad };
-    struct Finger { float x, y; Owner owner; };
+    struct Finger { float x, y; Owner owner; float ox = 0, oy = 0; };  // ox, oy: D-pad centre under this finger
 
     static bool take(bool& f) { const bool t = f; f = false; return t; }
     bool in_pill(const Pill& p, float x, float y, float grow) const;
     bool in_circle(const Circle& c, float x, float y, float grow) const;
-    u16 dpad_bits(float x, float y) const;
-    int action_at(float x, float y) const;  // 0..5 (Y Z C B A X), -1 for none
+    u16 dpad_bits(float cx, float cy, float x, float y) const;  // from the D-pad centre cx, cy
+    int action_at(float x, float y) const;  // 0..5 (X Y Z A B C), -1 for none
+    bool in_dpad_zone(float x, float y) const;
+    const Finger* dpad_finger() const;
     int element_at(float x, float y) const;
     void anchor(int e, float& x, float& y);  // element centre, with the editor offset applied
 
@@ -81,6 +84,9 @@ private:
     bool split_ = false;
     Circle dpad_{}, ring_{}, menu_{}, display_{}, fast_{}, save_{}, load_{}, rewind_{}, map_{};
     float top_row_bottom_ = 0;
+    bool float_dpad_ = true;   // the D-pad goes where the thumb lands
+    SDL_FRect dpad_zone_{};    // ... in this part of the screen
+    float act_w_ = 0, act_h_ = 0;  // the action buttons' base, around ring_
     bool map_on_ = true;  // map button shown
     bool quick_ = true;  // quick save / load buttons shown
     bool rewind_on_ = true;  // rewind button shown
