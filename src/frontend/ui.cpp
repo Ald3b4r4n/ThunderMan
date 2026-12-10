@@ -1128,6 +1128,22 @@ void page_settings(App& app) {
                          "the device cannot keep up.");
         static const char* const kAhead[] = {"Off", "1 frame"};
         dirty |= segmented("runahead", kAhead, 2, &c.run_ahead);
+        {
+            char desc[320];
+            const char* now = app.booted && app.skip_want >= 3 ? " Now: 1 picture in 3."
+                              : app.booted && app.skip_want == 2 ? " Now: 1 picture in 2."
+                                                                 : "";
+            std::snprintf(desc, sizeof(desc),
+                          "On a device too slow for 60 pictures a second, draw only 1 in 2 (or 1 in 3). The game keeps "
+                          "its full speed and its sound stays smooth; without it both slow down and stutter.%s",
+                          now);
+            row("Frame skip", desc);
+            static const char* const kSkip[] = {"Off", "Auto"};
+            if (segmented("frameskip", kSkip, 2, &c.frame_skip)) {
+                dirty = true;
+                app.reset_frame_skip();
+            }
+        }
         row("Vibration on hits", "The phone or the controller shakes when Rayman is hit or loses a life.");
         dirty |= toggle("##rumble", &c.rumble);
 #if defined(__ANDROID__)

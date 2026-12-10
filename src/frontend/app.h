@@ -175,6 +175,19 @@ struct App {
     Uint64 saver_check = 0;     // next time to read the temperature
     void update_power_saver();
 
+    // Frame skip (auto): on a device that cannot emulate and draw 60 frames a
+    // second, the game keeps its full speed (and its sound) and only 1 picture
+    // in skip_period is drawn. See App::update_frame_skip.
+    int skip_period = 1;        // 1: every picture, 2: 1 in 2, 3: 1 in 3
+    int skip_want = 1;          // the period frame skip wants
+    int skip_next = 1;          // the period of the next 6 frames (see Saturn::set_picture_skip)
+    int skip_frames = 0, skip_drawn = 0, skip_slow = 0, skip_fast = 0;
+    double skip_cost_all = 0, skip_cost_drawn = 0, skip_cost_skipped = 0;
+    bool skip_told = false;
+    void update_frame_skip(double cost, bool drawn);
+    void reset_frame_skip() { skip_want = 1; skip_frames = skip_drawn = skip_slow = skip_fast = 0;
+                              skip_cost_all = skip_cost_drawn = skip_cost_skipped = 0; }
+
     // Level maps
     Mapper mapper;
     LevelMap viewed;            // a map opened from the world map

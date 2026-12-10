@@ -60,7 +60,7 @@ Menu pages:
 | Cheats | God mode, infinite lives, infinite health, all powers, golden fist, screen follows Rayman, safe spikes, walk through walls, infinite helicopter, double jump, super jump (1.2x / 1.5x / 2x / 3x) |
 | Saves | Saves in the internal backup memory: delete, back up, restore |
 | Controls | Rebind every button for keyboard and controller, stick dead zone |
-| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, power saver and half frame rate (Android), CD speed, resume point, start of each map, map markers, arrow to the nearest cage, map timer |
+| Settings | Window size, fullscreen, renderer (GPU/Vulkan by default), VSync, FPS counter, upscaling filter, FSR sharpness, CRT mask, aspect ratio, integer scaling, scanlines, volume, music volume, rewind and its length, run-ahead, vibration on hits, power saver and half frame rate (Android), frame skip, CD speed, resume point, start of each map, map markers, arrow to the nearest cage, map timer |
 
 Settings live in `thunderman.ini` and saves in `saves\` next to `ThunderMan.exe`:
 game saves (backup memory), `saves\states\` (save states; `saves\states\maps\`
@@ -214,6 +214,13 @@ battery temperature is shown next to the frame rate, with ECO while the saver is
 the heat is severe): every other frame is emulated but not drawn, so the GPU does
 half the work while the game keeps its speed and sound (ECO ½). It can also be
 Never, or on whenever the saver is.
+
+**Frame skip** (Settings > Play, Auto by default): on a phone too slow to emulate
+and draw 60 frames a second, the game would slow down and its sound stutter.
+Instead, when most frames of 2 seconds take too long, only 1 picture in 2 (then 1
+in 3 if still needed) is drawn; the game keeps its full speed and smooth sound,
+and the pictures that are drawn are exactly the normal ones. It goes back to
+every picture when the device can afford it again. Off keeps every picture.
 
 ## Building
 

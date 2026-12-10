@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.11 - 2026-12-10
+
+- Frame skip (Settings > Play, Auto by default): on a device too slow for 60
+  frames a second (reported on a Snapdragon 685 phone: sound and picture
+  stuttering), only 1 picture in 2, or 1 in 3, is drawn, so the game keeps its
+  full speed and the sound plays without gaps. The skipped pictures are not
+  drawn at all (no VDP1 sprites, no VDP2 layers, no screen update): about half
+  of the emulation work of a frame, plus the screen drawing. The drawn ones are
+  identical to the normal ones. It switches back to every picture when
+  the device keeps up again. The power saver's half frame rate now saves the
+  sprite drawing as well.
+
 ## 1.5.10 - 2026-12-09
 
 - Infinite helicopter: the flying speed (1.5x / 2x / 3x) works again with Run-ahead

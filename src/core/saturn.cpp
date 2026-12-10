@@ -1,5 +1,6 @@
 // ThunderMan - machine wiring and scheduler
 #include "core/saturn.h"
+#include <algorithm>
 #include <chrono>
 
 namespace thunder {
@@ -120,6 +121,14 @@ void Saturn::run_frame() {
     }
     cheats.apply(bus, smpc.pad[0]);
     frame_count++;
+}
+
+bool Saturn::set_picture_skip(int period, int next) {
+    const u64 f = frame_count, p = u64(std::clamp(period, 1, 3)), n = u64(std::clamp(next, 1, 3));
+    vdp2.skip_render = f % p != 0;
+    vdp1.skip_manual = (f + 1) % p != 0;                       // shown next frame (a multiple of 6 draws anyway)
+    vdp1.skip_at_change = (f + 2) % (f % 6 >= 4 ? n : p) != 0;  // shown two frames later
+    return !vdp2.skip_render;
 }
 
 }  // namespace thunder

@@ -39,7 +39,7 @@ void Vdp1::reg_write(u32 off, u16 v) {
         return;
     case 0x04:
         ptmr_ = v & 3;
-        if (ptmr_ == 1) draw_list();
+        if (ptmr_ == 1) draw_list(skip_manual);
         return;
     case 0x06: ewdr_ = v; return;
     case 0x08: ewlr_ = v; return;
@@ -74,7 +74,7 @@ void Vdp1::frame_change() {
         draw_ = keep;
     }
     manual_change_ = manual_erase_ = false;
-    if (ptmr_ == 2) draw_list();
+    if (ptmr_ == 2) draw_list(skip_at_change);
 }
 
 // ---------------------------------------------------------------------------------
@@ -328,7 +328,7 @@ void Vdp1::cmd_line(const u16* c, int points, bool closed) {
     if (closed) line(px[points - 1], py[points - 1], px[0], py[0]);
 }
 
-void Vdp1::draw_list() {
+void Vdp1::draw_list(bool skip_draw) {
     u32 addr = 0;
     u32 ret = 0;
     bool have_ret = false;
@@ -342,12 +342,12 @@ void Vdp1::draw_list() {
         if (!(jp & 4)) {
             cmd_counts[ctrl & 0xF]++;
             switch (ctrl & 0xF) {
-            case 0x0: cmd_normal_sprite(c); break;
-            case 0x1: cmd_scaled_sprite(c); break;
-            case 0x2: case 0x3: cmd_distorted(c, true); break;
-            case 0x4: cmd_distorted(c, false); break;
-            case 0x5: case 0x7: cmd_line(c, 4, true); break;
-            case 0x6: cmd_line(c, 2, false); break;
+            case 0x0: if (!skip_draw) cmd_normal_sprite(c); break;
+            case 0x1: if (!skip_draw) cmd_scaled_sprite(c); break;
+            case 0x2: case 0x3: if (!skip_draw) cmd_distorted(c, true); break;
+            case 0x4: if (!skip_draw) cmd_distorted(c, false); break;
+            case 0x5: case 0x7: if (!skip_draw) cmd_line(c, 4, true); break;
+            case 0x6: if (!skip_draw) cmd_line(c, 2, false); break;
             case 0x8: case 0xB:
                 user_clip_x0_ = c[6] & 0x3FF; user_clip_y0_ = c[7] & 0x1FF;
                 user_clip_x1_ = c[10] & 0x3FF; user_clip_y1_ = c[11] & 0x1FF;

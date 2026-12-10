@@ -24,6 +24,13 @@ struct Saturn {
     bool boot(const std::string& cue_path, std::string& err);
     // Runs one full video frame (263 NTSC lines).
     void run_frame();
+    // Frame skip, for the next run_frame: 1 picture in `period` is drawn (frame F
+    // when F % period == 0), and nothing that only skipped pictures would show.
+    // Periods are 1, 2 or 3 and change at multiples of 6 frames, where every
+    // period draws; `next` is the one that starts at the next multiple of 6
+    // (needed two frames ahead: a sprite list shows two frames after it is drawn).
+    // Returns whether this frame's picture is drawn.
+    bool set_picture_skip(int period, int next);
     void start_slave();
 
     // Save states: the whole machine (CPUs, memories, video, sound, CD drive) as a

@@ -194,6 +194,7 @@ void Config::load(const std::string& path) {
     get_b("map_starts", map_starts);
     get_i("power_saver", power_saver, 0, 2);
     get_i("half_rate", half_rate, 0, 2);
+    get_i("frame_skip", frame_skip, 0, 1);
     get_s("last_played", last_played);
     get_i("last_seconds", last_seconds, 0, 1 << 30);
     { auto it = kv.find("last_frames"); if (it != kv.end()) last_frames = std::atoll(it->second.c_str()); }
@@ -236,7 +237,8 @@ void Config::save(const std::string& path) const {
       << "\ntouch_size_dpad=" << touch_size_dpad << "\ntouch_size_actions=" << touch_size_actions
       << "\ntouch_size_small=" << touch_size_small << "\n";
     f << "rewind=" << rewind << "\nrewind_seconds=" << rewind_seconds << "\nrun_ahead=" << run_ahead
-      << "\nrumble=" << rumble << "\npower_saver=" << power_saver << "\nhalf_rate=" << half_rate << "\n";
+      << "\nrumble=" << rumble << "\npower_saver=" << power_saver << "\nhalf_rate=" << half_rate
+      << "\nframe_skip=" << frame_skip << "\n";
     for (int e = 0; e < TE_COUNT; e++)
         f << "touch_off_" << touch_element_key(e) << "=" << touch_off[e][0] << "," << touch_off[e][1] << "\n";
     f << "cheat_lives=" << cheat_lives << "\ncheat_health=" << cheat_health << "\n";

@@ -317,7 +317,14 @@ int main(int argc, char** argv) {
                     if (std::sscanf(item.c_str(), "%x=%x", &addr, &val) == 2) sat->bus.write8(addr, u8(val));
                 }
             }
+            if (const char* fs = std::getenv("TM_FRAME_SKIP")) {  // the frontend's frame skip: "P", or "P,UNTIL,AFTER"
+                int p = 1, until = 1 << 30, after = 1;                 // (period P, then AFTER from frame UNTIL)
+                std::sscanf(fs, "%d,%d,%d", &p, &until, &after);
+                const u64 block = sat->frame_count - sat->frame_count % 6;
+                sat->set_picture_skip(block < u64(until) ? p : after, block + 6 < u64(until) ? p : after);
+            }
             sat->run_frame();
+            sat->set_picture_skip(1, 1);
             if (std::getenv("TM_RUN_AHEAD")) {  // the frontend's run-ahead: a frame ahead, then back
                 const std::vector<u8> st = sat->save_state();
                 const Cheats keep = sat->cheats;

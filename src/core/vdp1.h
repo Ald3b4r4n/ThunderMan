@@ -28,12 +28,17 @@ public:
     int display_index() const { return draw_ ^ 1; }
     bool fb_8bit() const { return (tvmr_ & 1) != 0; }
 
+    // Frame skip: lists drawn this frame that would never be shown are not
+    // drawn (still walked, for the clipping and local coordinates they set).
+    // A list drawn at the frame change is shown two frames later (after the
+    // next change), one started by the CPU (plot mode 1) one frame later.
+    bool skip_at_change = false, skip_manual = false;
     u64 commands_drawn = 0;
     u64 pixels_plotted = 0, pixels_clipped = 0;
     u64 cmd_counts[16]{};
 
 private:
-    void draw_list();
+    void draw_list(bool skip);
     void cmd_normal_sprite(const u16* c);
     void cmd_scaled_sprite(const u16* c);
     void cmd_distorted(const u16* c, bool textured);

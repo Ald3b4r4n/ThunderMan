@@ -211,6 +211,8 @@ bool App::boot_game() {
     last_hp = last_lives = -1;
     session_start = SDL_GetTicksNS();
     session_frames = 0;
+    reset_frame_skip();
+    skip_told = false;
     cfg.save(cfg_path);
     return true;
 }
@@ -328,6 +330,52 @@ void App::update_power_saver() {
     else
         std::snprintf(buf, sizeof(buf), "The phone has cooled down: power saver off");
     show_toast(buf, 4.0);
+}
+
+// Frame skip, once a second (60 emulated frames): `cost` is the time this loop
+// took to emulate and draw (before presenting), `drawn` whether it drew.
+// Slow for 2 seconds running (93% of a frame or more on average): draw fewer
+// pictures. The pictures it skips cost about half (no VDP1/VDP2 drawing, no
+// frontend drawing). Back to more pictures when, from the drawn and skipped
+// frames measured, that would take under 78% of a frame, 4 seconds running.
+void App::update_frame_skip(double cost, bool drawn) {
+    if (cfg.frame_skip <= 0 || (cfg.run_ahead > 0 && !saver_on)) {  // run-ahead turns itself off first when too slow
+        reset_frame_skip();
+        return;
+    }
+    skip_frames++;
+    skip_cost_all += cost;
+    if (drawn) { skip_drawn++; skip_cost_drawn += cost; }
+    else skip_cost_skipped += cost;
+    if (skip_frames < 60) return;
+    const double budget = double(kFrameNs);
+    const double avg = skip_cost_all / skip_frames;
+    skip_slow = avg > budget * 0.93 ? skip_slow + 1 : 0;
+    if (skip_want > 1 && skip_drawn > 0 && skip_drawn < skip_frames) {
+        const double d = skip_cost_drawn / skip_drawn, k = skip_cost_skipped / (skip_frames - skip_drawn);
+        const double fewer = (d + (skip_want - 2) * k) / (skip_want - 1);  // one more picture in each period
+        skip_fast = fewer < budget * 0.78 ? skip_fast + 1 : 0;
+    } else {
+        skip_fast = 0;
+    }
+    if (std::getenv("TM_SKIP_LOG"))
+        std::fprintf(stderr, "skip: period %d want %d avg %.2f ms slow %d fast %d\n", skip_period, skip_want, avg / 1e6,
+                     skip_slow, skip_fast);
+    if (skip_slow >= 2 && skip_want < 3) {
+        skip_want++;
+        skip_slow = skip_fast = 0;
+        if (!skip_told) {
+            skip_told = true;
+            show_toast("This device is too slow for 60 pictures a second: drawing fewer (the game keeps its speed and "
+                       "its sound)",
+                       5.0);
+        }
+    } else if (skip_fast >= 4) {
+        skip_want--;
+        skip_slow = skip_fast = 0;
+    }
+    skip_frames = skip_drawn = 0;
+    skip_cost_all = skip_cost_drawn = skip_cost_skipped = 0;
 }
 
 void App::take_screenshot() {
@@ -727,6 +775,8 @@ int run_sdl(Saturn& s, Options& opt) {
     const bool perf = std::getenv("TM_UI_PERF") != nullptr;
     const bool perf_audio = perf || std::getenv("TM_STALL") != nullptr;
     const int stall_every = env_int("TM_STALL", 0);  // dev: a 70 ms hitch every N frames
+    // dev: a slower device, in microseconds added to every frame / to the drawn ones
+    const Uint64 slow_ns = Uint64(env_int("TM_SLOW_US", 0)) * 1000, slow_draw_ns = Uint64(env_int("TM_SLOW_DRAW_US", 0)) * 1000;
     const std::vector<ScriptedFinger> scripted = parse_ui_events(std::getenv("TM_UI_EVENTS"));
     const bool scroll_log = std::getenv("TM_SCROLL_LOG") != nullptr;  // menu scroll position, each loop
     const bool touch_log = std::getenv("TM_TOUCH_LOG") != nullptr;
@@ -1005,11 +1055,15 @@ int run_sdl(Saturn& s, Options& opt) {
             for (const ScriptedPress& sp : script)  // --input in a window: tests
                 if (int(s.frame_count) >= sp.from && int(s.frame_count) <= sp.to) pad_bits |= sp.mask;
             s.smpc.pad[0] = pad_bits;
-            skipped_pic = app.saver_half && (s.frame_count & 1);
-            s.vdp2.skip_render = skipped_pic;
+            // Pictures drawn: 1 in skip_period (power saver half rate, frame skip)
+            if (s.frame_count % 6 == 4)  // the period of the next 6 frames, known 2 frames ahead
+                app.skip_next = std::max(app.cfg.frame_skip > 0 ? app.skip_want : 1, app.saver_half ? 2 : 1);
+            if (s.frame_count % 6 == 0) app.skip_period = app.skip_next;
+            skipped_pic = !s.set_picture_skip(app.skip_period, app.skip_next);
             s.run_frame();
             if (stall_every > 0 && s.frame_count % u64(stall_every) == 0) SDL_Delay(70);
-            s.vdp2.skip_render = false;
+            if (slow_ns > 0 || slow_draw_ns > 0) SDL_DelayPrecise(slow_ns + (skipped_pic ? 0 : slow_draw_ns));
+            s.set_picture_skip(1, 1);
             app.session_frames++;
             app.mapper.frame(s, s.frame_count);
             // A map was just entered: once it has finished loading (Mapper::level_loaded)
@@ -1195,6 +1249,9 @@ int run_sdl(Saturn& s, Options& opt) {
                 ra_loops = ra_slow = 0;
             }
         }
+        // Frame skip: measured on plain play only (not fast forward, rewinding or menus)
+        if (emulate && !app.fast && !app.rewinding && app.session_frames > 180)
+            app.update_frame_skip(double(draw_t1 - frame_t0), !skipped_pic);
 
         // Pacing and statistics
         Uint64 now = SDL_GetTicksNS();

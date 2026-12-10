@@ -117,6 +117,7 @@ struct Config {
     bool rumble = true;         // phone / controller vibration when Rayman is hit or loses a life
     int power_saver = 1;        // Android: 0 off, 1 when the phone is hot, 2 always
     int half_rate = 1;          // while saving power, draw 30 frames a second: 0 never, 1 when very hot, 2 always
+    int frame_skip = 1;         // 0 off, 1 auto: a device too slow for 60 pictures a second draws 1 in 2 or 1 in 3
 
     // Save states
     int state_slot = 1;         // 1..kStateSlots, used by the quick save/load keys
